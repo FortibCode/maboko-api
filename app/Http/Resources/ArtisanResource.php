@@ -44,7 +44,10 @@ class ArtisanResource extends JsonResource
 
             'localProfessionnel' => $this->resource->local_professionnel,
             'plan' => $this->whenLoaded('abonnementActif', fn () => $this->resource->abonnementActif?->plan?->slug),
-            'estSponsorise' => (bool) Publicite::enCours()->where('artisan_id', $this->resource->utilisateur_id)->exists(),
+            // Précalculé pour toute la page par la recherche ; sinon (fiche
+            // seule), une requête suffit.
+            'estSponsorise' => (bool) ($this->resource->est_sponsorise
+                ?? Publicite::enCours()->where('artisan_id', $this->resource->utilisateur_id)->exists()),
             'estFavori' => $estFavori,
 
             // Presente uniquement sur une recherche geolocalisee.

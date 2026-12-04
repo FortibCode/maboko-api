@@ -6,7 +6,9 @@ use App\Http\Requests\CreerDemandeDevisRequest;
 use App\Http\Resources\DemandeDevisResource;
 use App\Models\Artisan;
 use App\Models\DemandeDevis;
+use App\Models\Favori;
 use App\Models\Metier;
+use App\Models\Publicite;
 use App\Models\Transaction;
 use App\Services\ClassementArtisan;
 use App\Services\JournalAdministration;
@@ -58,7 +60,26 @@ class DemandeDevisController extends Controller
             $requete->where('statut', $statut);
         }
 
-        return DemandeDevisResource::collection($requete->paginate(20)->withQueryString());
+        $page = $requete->paginate(20)->withQueryString();
+
+        // La fiche artisan de chaque demande indique « favori » et
+        // « sponsorisé » : calculés une fois pour la page, pas par demande.
+        $artisans = $page->getCollection()->pluck('artisan')->filter()->unique('id');
+        $favoris = Favori::where('user_id', $utilisateur->id)
+            ->whereIn('artisan_id', $artisans->pluck('id'))
+            ->pluck('artisan_id')
+            ->flip();
+        $sponsorises = Publicite::enCours()
+            ->whereIn('artisan_id', $artisans->pluck('utilisateur_id'))
+            ->pluck('artisan_id')
+            ->flip();
+
+        foreach ($artisans as $artisan) {
+            $artisan->setAttribute('est_favori', $favoris->has($artisan->id));
+            $artisan->setAttribute('est_sponsorise', $sponsorises->has($artisan->utilisateur_id));
+        }
+
+        return DemandeDevisResource::collection($page);
     }
 
     public function show(Request $request, DemandeDevis $demande): DemandeDevisResource

@@ -182,7 +182,15 @@ class ComptesController extends Controller
         $utilisateur->update(['statut' => $nouveau]);
 
         if ($donnees['suspendre']) {
-            $utilisateur->tokens()->delete();
+            // Suspendre le compte principal ferme la connexion, donc l'accès à
+            // tous ses profils : leurs sessions tombent avec la sienne.
+            $comptes = $utilisateur->estProfilRattache()
+                ? collect([$utilisateur])
+                : $utilisateur->famille()->get();
+
+            foreach ($comptes as $compte) {
+                $compte->tokens()->delete();
+            }
         }
 
         $this->journal->enregistrer(
@@ -198,15 +206,19 @@ class ComptesController extends Controller
         ]);
     }
 
+    /**
+     * Suppression définitive d'un compte.
+     * Utilise forceDelete() pour vraiment libérer le téléphone et l'email.
+     */
     public function supprimerUtilisateur(Request $request, $utilisateurId): JsonResponse
     {
-        $utilisateur = User::where('id', $utilisateurId)
-            ->orWhere('telephone', $utilisateurId)
-            ->first();
+        // User n'utilise pas SoftDeletes : un compte supprimé n'est plus en
+        // base, et find() suffit à le constater.
+        $utilisateur = User::find($utilisateurId);
 
         if (! $utilisateur) {
             return response()->json([
-                'message' => 'Cet utilisateur a déjà été supprimé ou est introuvable.',
+                'message' => 'Cet utilisateur a déjà été supprimé.',
             ], 200);
         }
 
@@ -223,126 +235,17 @@ class ComptesController extends Controller
         }
 
         $identite = trim(($utilisateur->prenom ?? '').' '.$utilisateur->nom);
-        $role = $utilisateur->role;
-        $telephone = $utilisateur->telephone;
 
         try {
-            DB::transaction(function () use ($utilisateur, $telephone) {
-                $utilisateur->tokens()->delete();
+            DB::transaction(function () use ($utilisateur) {
+                // Les profils rattachés partent avec leur compte principal : sans
+                // lui, plus personne ne pourrait s'y connecter.
+                $comptes = $utilisateur->estProfilRattache()
+                    ? collect()
+                    : $utilisateur->profilsRattaches()->get();
 
-                if ($artisan = $utilisateur->artisan) {
-                    $artisan->metiers()->detach();
-                    $artisan->badges()->detach();
-                    $artisan->demandes()->delete();
-                    $artisan->avis()->delete();
-                    $artisan->abonnements()->delete();
-                    if (Schema::hasTable('stories')) {
-                        DB::table('stories')->where('artisan_id', $utilisateur->id)->delete();
-                    }
-                    if (Schema::hasTable('posts')) {
-                        DB::table('posts')->where('artisan_id', $utilisateur->id)->delete();
-                    }
-                    $artisan->delete();
-                }
-
-                if ($utilisateur->chauffeur) {
-                    $utilisateur->chauffeur()->delete();
-                }
-
-                $utilisateur->demandes()->delete();
-                $utilisateur->avisDeposes()->delete();
-                $utilisateur->favoris()->delete();
-                $utilisateur->transactions()->delete();
-
-                if (method_exists($utilisateur, 'courses')) {
-                    $utilisateur->courses()->delete();
-                }
-                if (method_exists($utilisateur, 'otpCodes')) {
-                    $utilisateur->otpCodes()->delete();
-                }
-
-                if (Schema::hasTable('appareils')) {
-                    DB::table('appareils')->where('user_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('moyens_paiement')) {
-                    DB::table('moyens_paiement')->where('user_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('audit_logs')) {
-                    DB::table('audit_logs')->where('utilisateur_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('reports')) {
-                    DB::table('reports')->where('signaleur_id', $utilisateur->id)->orWhere('signale_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('otp_codes')) {
-                    DB::table('otp_codes')->where('user_id', $utilisateur->id)->orWhere('telephone', $telephone)->delete();
-                }
-
-                if (Schema::hasTable('refus_courses')) {
-                    DB::table('refus_courses')->where('chauffeur_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('courses')) {
-                    DB::table('courses')
-                        ->where('utilisateur_id', $utilisateur->id)
-                        ->orWhere('chauffeur_id', $utilisateur->id)
-                        ->orWhere('chauffeur_propose_id', $utilisateur->id)
-                        ->delete();
-                }
-
-                if (Schema::hasTable('follows')) {
-                    DB::table('follows')
-                        ->where('follower_id', $utilisateur->id)
-                        ->orWhere('artisan_id', $utilisateur->id)
-                        ->delete();
-                }
-
-                if (Schema::hasTable('messages') && Schema::hasColumn('messages', 'expediteur_id')) {
-                    DB::table('messages')->where('expediteur_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('conversation_participants')) {
-                    DB::table('conversation_participants')->where('user_id', $utilisateur->id)->delete();
-                    if (Schema::hasTable('conversations')) {
-                        DB::table('conversations')
-                            ->whereNotIn('id', DB::table('conversation_participants')->select('conversation_id'))
-                            ->delete();
-                    }
-                }
-
-                if (Schema::hasTable('likes') && Schema::hasColumn('likes', 'utilisateur_id')) {
-                    DB::table('likes')->where('utilisateur_id', $utilisateur->id)->delete();
-                }
-                if (Schema::hasTable('commentaires') && Schema::hasColumn('commentaires', 'auteur_id')) {
-                    DB::table('commentaires')->where('auteur_id', $utilisateur->id)->delete();
-                }
-
-                if (Schema::hasTable('notifications')) {
-                    DB::table('notifications')->where('artisan_id', $utilisateur->id)->delete();
-                    if (Schema::hasColumn('notifications', 'user_id')) {
-                        DB::table('notifications')->where('user_id', $utilisateur->id)->delete();
-                    }
-                }
-
-                if (method_exists($utilisateur, 'verificationIdentite')) {
-                    if ($verif = $utilisateur->verificationIdentite) {
-                        $verif->delete();
-                    }
-                }
-
-                try {
-                    DB::statement('SET FOREIGN_KEY_CHECKS=0;');
-                } catch (\Throwable) {
-                }
-
-                $utilisateur->forceDelete();
-
-                try {
-                    DB::statement('SET FOREIGN_KEY_CHECKS=1;');
-                } catch (\Throwable) {
+                foreach ($comptes->push($utilisateur) as $compte) {
+                    $this->effacerDefinitivement($compte);
                 }
             });
         } catch (\Throwable $e) {
@@ -357,11 +260,11 @@ class ComptesController extends Controller
             'compte.supprime',
             null,
             [],
-            ['identite' => $identite, 'role' => $role],
+            ['identite' => $identite, 'role' => $utilisateur->role],
         );
 
         return response()->json([
-            'message' => 'Compte supprimé définitivement. Le numéro de téléphone et l\'e-mail sont libérés.',
+            'message' => 'Compte supprimé définitivement.',
         ]);
     }
 
@@ -390,5 +293,103 @@ class ComptesController extends Controller
         return response()->json([
             'message' => $accorde ? 'Badge attribué.' : 'Cet artisan possède déjà ce badge.',
         ], $accorde ? 201 : 200);
+    }
+
+    /**
+     * Efface un compte et ce qui en dépend. Appelée dans la transaction de
+     * supprimerUtilisateur(), une fois par compte de la personne.
+     */
+    private function effacerDefinitivement(User $utilisateur): void
+    {
+        // 1. Tokens
+        $utilisateur->tokens()->delete();
+
+        // 2. Fiche artisan + dépendances
+        if ($artisan = $utilisateur->artisan) {
+            $artisan->metiers()->detach();
+            $artisan->badges()->detach();
+            $artisan->demandes()->delete();
+            $artisan->avis()->delete();
+            $artisan->abonnements()->delete();
+
+            // Tables qui pourraient ne pas exister dans certaines bases
+            // stories.artisan_id et posts.artisan_id désignent le compte
+            // (users.id), pas la fiche artisan.
+            if (Schema::hasTable('stories')) {
+                DB::table('stories')->where('artisan_id', $utilisateur->id)->delete();
+            }
+            if (Schema::hasTable('posts')) {
+                DB::table('posts')->where('artisan_id', $utilisateur->id)->delete();
+            }
+
+            $artisan->delete();
+        }
+
+        // 3. Fiche chauffeur
+        if ($utilisateur->chauffeur) {
+            $utilisateur->chauffeur()->delete();
+        }
+
+        // 4. Données du client
+        $utilisateur->demandes()->delete();
+        $utilisateur->avisDeposes()->delete();
+        $utilisateur->favoris()->delete();
+        $utilisateur->transactions()->delete();
+
+        if (method_exists($utilisateur, 'courses')) {
+            $utilisateur->courses()->delete();
+        }
+        if (method_exists($utilisateur, 'otpCodes')) {
+            $utilisateur->otpCodes()->delete();
+        }
+
+        // 5. Follows (pivot)
+        if (Schema::hasTable('follows')) {
+            DB::table('follows')
+                ->where('follower_id', $utilisateur->id)
+                ->orWhere('artisan_id', $utilisateur->id)
+                ->delete();
+        }
+
+        // 6. Messages (expéditeur)
+        if (Schema::hasTable('messages')) {
+            DB::table('messages')->where('expediteur_id', $utilisateur->id)->delete();
+        }
+
+        // 7. Conversations (pivot participant)
+        if (Schema::hasTable('conversation_participants')) {
+            DB::table('conversation_participants')->where('user_id', $utilisateur->id)->delete();
+
+            if (Schema::hasTable('conversations')) {
+                DB::table('conversations')
+                    ->whereNotIn('id', DB::table('conversation_participants')->select('conversation_id'))
+                    ->delete();
+            }
+        }
+
+        // 8. Likes et commentaires
+        if (Schema::hasTable('likes')) {
+            DB::table('likes')->where('user_id', $utilisateur->id)->delete();
+        }
+        if (Schema::hasTable('commentaires')) {
+            DB::table('commentaires')->where('user_id', $utilisateur->id)->delete();
+        }
+
+        // 9. Notifications : la table Maboko désigne le destinataire par
+        // artisan_id (users.id, quel que soit le rôle), pas par les
+        // colonnes notifiable_* de Laravel, qui n'existent pas ici.
+        if (Schema::hasTable('notifications')) {
+            DB::table('notifications')->where('artisan_id', $utilisateur->id)->delete();
+        }
+
+        // 10. Vérification identité
+        if (method_exists($utilisateur, 'verificationIdentite')) {
+            if ($verif = $utilisateur->verificationIdentite) {
+                $verif->delete();
+            }
+        }
+
+        // 11. SUPPRESSION DÉFINITIVE (forceDelete libère le téléphone et l'email)
+        $utilisateur->forceDelete();
     }
 }

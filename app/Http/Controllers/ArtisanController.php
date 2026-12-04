@@ -93,9 +93,19 @@ class ArtisanController extends Controller
             default => $requete->orderByDesc('score_classement'),
         };
 
-        return ArtisanResource::collection(
-            $requete->paginate($filtres['par_page'] ?? 20)->withQueryString(),
+        $page = $requete->paginate($filtres['par_page'] ?? 20)->withQueryString();
+
+        // Sponsorisé ou non : une seule requête pour toute la page, plutôt
+        // qu'une par artisan dans la ressource.
+        $sponsorises = Publicite::enCours()
+            ->whereIn('artisan_id', $page->getCollection()->pluck('utilisateur_id'))
+            ->pluck('artisan_id')
+            ->flip();
+        $page->getCollection()->each(
+            fn (Artisan $artisan) => $artisan->setAttribute('est_sponsorise', $sponsorises->has($artisan->utilisateur_id)),
         );
+
+        return ArtisanResource::collection($page);
     }
 
     /**

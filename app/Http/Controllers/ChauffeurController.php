@@ -41,6 +41,7 @@ class ChauffeurController extends Controller
             'id' => $chauffeur->id,
             'typeVehicule' => $chauffeur->type_vehicule,
             'estClimatise' => (bool) $chauffeur->est_climatise,
+            'climatise' => (bool) $chauffeur->est_climatise,
             'vehicule' => $chauffeur->vehicule_modele,
             'plaque' => $chauffeur->plaque_immatriculation,
             'permisConduire' => $chauffeur->permis_conduire,
@@ -248,7 +249,8 @@ class ChauffeurController extends Controller
         $existante = $this->fiche($request);
 
         $donnees = $request->validate([
-            'type_vehicule' => ['required', 'string', Rule::in(['taxi', 'voiture', 'utilitaire', 'camion', 'bus', 'moto'])],
+            // Seuls ces deux types ont un tarif et reçoivent des courses.
+            'type_vehicule' => ['required', 'string', Rule::in([Chauffeur::VEHICULE_MOTO, Chauffeur::VEHICULE_VOITURE])],
             'vehicule_modele' => ['required', 'string', 'max:120'],
             'plaque_immatriculation' => [
                 'required', 'string', 'max:20',
@@ -311,6 +313,7 @@ class ChauffeurController extends Controller
             'id' => $chauffeur->id,
             'typeVehicule' => $chauffeur->type_vehicule,
             'estClimatise' => (bool) $chauffeur->est_climatise,
+            'climatise' => (bool) $chauffeur->est_climatise,
             'vehicule' => $chauffeur->vehicule_modele,
             'plaque' => $chauffeur->plaque_immatriculation,
             'permisCategories' => $chauffeur->permis_categories,

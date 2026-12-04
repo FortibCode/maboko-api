@@ -125,14 +125,18 @@ class CourseTest extends TestCase
     // Appariement
     // ------------------------------------------------------------------
 
-    public function test_un_chauffeur_trop_loin_n_est_pas_contacte(): void
+    /**
+     * Choix produit (décembre 2026) : une demande est proposée à tous les
+     * chauffeurs en ligne de la plateforme, sans rayon autour du client.
+     */
+    public function test_un_chauffeur_eloigne_est_aussi_contacte(): void
     {
         // Pointe-Noire, à plus de 350 km.
         $this->chauffeurProche('moto', -4.7889, 11.8653);
 
         Sanctum::actingAs($this->client);
 
-        $this->reserver()->assertCreated()->assertJsonPath('chauffeursContactes', 0);
+        $this->reserver()->assertCreated()->assertJsonPath('chauffeursContactes', 1);
     }
 
     public function test_un_chauffeur_hors_ligne_n_est_pas_contacte(): void
@@ -145,16 +149,19 @@ class CourseTest extends TestCase
         $this->reserver()->assertJsonPath('chauffeursContactes', 0);
     }
 
-    public function test_une_position_trop_ancienne_ecarte_le_chauffeur(): void
+    /**
+     * Même choix : seul l'état « en ligne » compte, pas la fraîcheur du GPS.
+     * Un chauffeur qui ne veut plus de courses doit se mettre hors ligne.
+     */
+    public function test_une_position_ancienne_n_ecarte_pas_un_chauffeur_en_ligne(): void
     {
         $chauffeur = $this->chauffeurProche();
-        // Le chauffeur a pu éteindre son téléphone sans se déclarer hors ligne.
         PositionChauffeur::where('chauffeur_id', $chauffeur->id)
             ->update(['releve_at' => now()->subMinutes(20)]);
 
         Sanctum::actingAs($this->client);
 
-        $this->reserver()->assertJsonPath('chauffeursContactes', 0);
+        $this->reserver()->assertJsonPath('chauffeursContactes', 1);
     }
 
     public function test_le_type_de_vehicule_demande_est_respecte(): void

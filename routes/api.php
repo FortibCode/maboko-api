@@ -130,6 +130,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/demandes/{demande}/payer', [DemandeDevisController::class, 'payer']);
 
         Route::post('/demandes/{demande}/avis', [AvisController::class, 'store']);
+        // « Mes avis » du client (écran mobile Mes avis).
+        Route::get('/compte/avis', [AvisController::class, 'mesAvis']);
         Route::post('/avis/{avis}/signaler', [AvisController::class, 'signaler']);
 
         // Allô Chauffeur

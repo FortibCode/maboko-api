@@ -36,6 +36,9 @@ class ModelesTest extends TestCase
         'App\\Models\\Publicite' => ['nb_affichages', 'nb_clics'],
         // Attribué une fois pour toutes à la création du compte (User::booted).
         'App\\Models\\User' => ['matricule'],
+        // Doublons hérités de la migration 2026_10_31 : le code n'utilise que
+        // depart_latitude, depart_longitude, arrivee_latitude, arrivee_longitude.
+        'App\\Models\\Course' => ['depart_lat', 'depart_lng', 'arrivee_lat', 'arrivee_lng'],
     ];
 
     public function test_chaque_colonne_est_assignable_ou_explicitement_exclue(): void

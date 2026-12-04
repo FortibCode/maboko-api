@@ -119,6 +119,12 @@ class Artisan extends Model
         return $this->hasMany(Avis::class, 'artisan_id');
     }
 
+    /** Clients qui ont ajouté cet artisan à leurs « artisans de confiance ». */
+    public function favoris(): HasMany
+    {
+        return $this->hasMany(Favori::class, 'artisan_id');
+    }
+
     public function abonnements(): HasMany
     {
         return $this->hasMany(Abonnement::class);

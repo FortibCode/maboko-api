@@ -151,7 +151,8 @@ class Sauvegarder extends Command
         }
 
         foreach (File::allFiles($source) as $fichier) {
-            $zip->addFile($fichier->getRealPath(), $fichier->getRelativePathname());
+            // Séparateur « / » dans l'archive, même sous Windows.
+            $zip->addFile($fichier->getRealPath(), str_replace('\\', '/', $fichier->getRelativePathname()));
         }
 
         $zip->close();
