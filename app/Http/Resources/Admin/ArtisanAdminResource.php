@@ -29,6 +29,7 @@ class ArtisanAdminResource extends JsonResource
             'metiers' => $this->whenLoaded('metiers', fn () => $this->resource->metiers->pluck('nom')),
             'badges' => $this->whenLoaded('badges', fn () => $this->resource->badges->pluck('nom')),
             'statutValidation' => $this->resource->statut_validation,
+            'motifRefus' => $this->resource->motif_refus,
             'compteSuspendu' => $utilisateur->statut === User::STATUT_SUSPENDU,
             'noteMoyenne' => (float) $this->resource->note_moyenne,
             'nbAvis' => $this->resource->nb_avis,

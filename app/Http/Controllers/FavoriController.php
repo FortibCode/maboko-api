@@ -16,9 +16,12 @@ class FavoriController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        $utilisateurId = $request->user()->id;
+
         $artisans = Artisan::query()
             ->whereIn('id', $request->user()->favoris()->select('artisan_id'))
             ->with(['utilisateur:id,nom,prenom,avatar_url,ville,quartier,role', 'metiers', 'badges'])
+            ->withExists(['favoris as est_favori' => fn ($f) => $f->where('user_id', $utilisateurId)])
             ->get();
 
         return ArtisanResource::collection($artisans);

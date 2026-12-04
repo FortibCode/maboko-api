@@ -18,6 +18,7 @@ class CoursePolicy
     {
         return $course->utilisateur_id === $user->id
             || $this->estLeChauffeur($user, $course)
+            || $this->estLeChauffeurCible($user, $course)
             || $this->aFaitLaContreProposition($user, $course)
             || $user->estAdmin();
     }
@@ -57,5 +58,11 @@ class CoursePolicy
     {
         return $course->chauffeur !== null
             && $course->chauffeur->utilisateur_id === $user->id;
+    }
+
+    private function estLeChauffeurCible(User $user, Course $course): bool
+    {
+        return $course->chauffeurCible !== null
+            && $course->chauffeurCible->utilisateur_id === $user->id;
     }
 }

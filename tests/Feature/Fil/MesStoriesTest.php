@@ -5,6 +5,7 @@ namespace Tests\Feature\Fil;
 use App\Models\Story;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -78,6 +79,54 @@ class MesStoriesTest extends TestCase
         $this->getJson("/api/v1/stories/{$story->id}/vues")->assertForbidden();
         $this->deleteJson("/api/v1/stories/{$story->id}")->assertForbidden();
         $this->assertDatabaseHas('stories', ['id' => $story->id]);
+    }
+
+    public function test_une_story_texte_n_a_pas_besoin_de_media(): void
+    {
+        Sanctum::actingAs($this->artisan);
+
+        $this->postJson('/api/v1/stories', [
+            'type' => 'texte',
+            'legende' => 'Chantier terminé à Bacongo !',
+            'couleur_fond' => '#2E7D32',
+        ])->assertCreated()
+            ->assertJsonPath('story.type', 'texte')
+            ->assertJsonPath('story.couleurFond', '#2E7D32')
+            ->assertJsonPath('story.mediaUrl', null);
+
+        $this->postJson('/api/v1/stories', ['type' => 'texte'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('legende');
+    }
+
+    public function test_une_story_video_est_enregistree(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs($this->artisan);
+
+        $this->postJson('/api/v1/stories', [
+            'type' => 'video',
+            'media_url' => 'data:video/mp4;base64,'.base64_encode('fausse-video'),
+        ])->assertCreated()->assertJsonPath('story.type', 'video');
+
+        $this->assertCount(1, Storage::disk('public')->allFiles('stories'));
+
+        $this->postJson('/api/v1/stories', [
+            'type' => 'video',
+            'media_url' => 'data:image/png;base64,'.base64_encode('x'),
+        ])->assertUnprocessable();
+    }
+
+    public function test_le_fil_signale_les_stories_deja_vues(): void
+    {
+        $story = $this->story();
+        $client = User::factory()->create(['role' => User::ROLE_CLIENT]);
+
+        Sanctum::actingAs($client);
+        $this->getJson('/api/v1/stories')->assertJsonPath('data.0.dejaVue', false);
+
+        $this->postJson("/api/v1/stories/{$story->id}/vue")->assertOk();
+        $this->getJson('/api/v1/stories')->assertJsonPath('data.0.dejaVue', true);
     }
 
     public function test_l_auteur_supprime_sa_story(): void

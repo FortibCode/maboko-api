@@ -14,13 +14,14 @@ use Illuminate\Support\Carbon;
  * @property int $expediteur_id
  * @property string|null $contenu
  * @property string|null $media_url
+ * @property string|null $nom_fichier
  * @property string $type
  * @property Carbon|null $created_at
  * @property-read User $expediteur
  */
 class Message extends Model
 {
-    protected $fillable = ['conversation_id', 'expediteur_id', 'contenu', 'media_url', 'type'];
+    protected $fillable = ['conversation_id', 'expediteur_id', 'contenu', 'media_url', 'nom_fichier', 'type'];
 
     public function conversation(): BelongsTo
     {

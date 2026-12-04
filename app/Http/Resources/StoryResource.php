@@ -21,11 +21,19 @@ class StoryResource extends JsonResource
             'id' => $this->resource->id,
             'auteur' => [
                 'id' => $auteur->id,
+                'artisanId' => $auteur->artisan?->id,
+                'role' => $auteur->role,
                 'nomComplet' => trim(($auteur->prenom ?? '').' '.$auteur->nom) ?: 'Artisan Maboko',
                 'avatarUrl' => $auteur->avatar_url,
             ],
+            'type' => $this->resource->type ?? Story::TYPE_IMAGE,
             'mediaUrl' => $this->resource->media_url,
             'legende' => $this->resource->legende,
+            'couleurFond' => $this->resource->couleur_fond,
+            // Renseigné par StoryController::index (withExists) : sert à
+            // griser le cercle d'une story déjà regardée, comme sur Instagram.
+            'dejaVue' => (bool) ($this->resource->deja_vue ?? false),
+            'publieLe' => $this->resource->created_at?->toIso8601String(),
             'expireLe' => $this->resource->expire_at->toIso8601String(),
         ];
     }

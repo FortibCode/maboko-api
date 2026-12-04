@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Resources\AvisResource;
 use App\Http\Resources\BadgeResource;
 use App\Http\Resources\DemandeDevisResource;
 use App\Models\Artisan;
 use App\Models\DemandeDevis;
+use App\Models\Post;
+use App\Models\Story;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -86,6 +89,10 @@ class TableauDeBordController extends Controller
         return [
             'role' => 'artisan',
             'ficheManquante' => false,
+            'validation' => [
+                'statut' => $artisan->statut_validation,
+                'motifRefus' => $artisan->motif_refus,
+            ],
             'missions' => [
                 'total' => array_sum($parStatut),
                 'enAttente' => $parStatut[DemandeDevis::STATUT_EN_ATTENTE] ?? 0,
@@ -119,6 +126,91 @@ class TableauDeBordController extends Controller
                     ->limit(5)
                     ->get(),
             ),
+            'performance' => $this->performance($artisan, $parStatut, clone $revenus),
+            'reputation' => $this->reputation($artisan),
+            'visibilite' => $this->visibilite($utilisateur),
+        ];
+    }
+
+    /**
+     * Indicateurs d'activité détaillés : acceptation, évolution sur le mois,
+     * panier moyen.
+     *
+     * @param  array<string, int>  $parStatut
+     * @param  Builder<DemandeDevis>  $terminees
+     */
+    private function performance(Artisan $artisan, array $parStatut, $terminees): array
+    {
+        $acceptees = ($parStatut[DemandeDevis::STATUT_ACCEPTEE] ?? 0)
+            + ($parStatut[DemandeDevis::STATUT_EN_COURS] ?? 0)
+            + ($parStatut[DemandeDevis::STATUT_TERMINEE] ?? 0)
+            + ($parStatut[DemandeDevis::STATUT_PAYEE] ?? 0);
+        $refusees = $parStatut[DemandeDevis::STATUT_REFUSEE] ?? 0;
+        $decidees = $acceptees + $refusees;
+
+        $debutMois = now()->startOfMonth();
+        $debutMoisPrecedent = now()->subMonthNoOverflow()->startOfMonth();
+
+        $ceMois = (clone $terminees)->where('terminee_at', '>=', $debutMois);
+        $moisPrecedent = (clone $terminees)
+            ->where('terminee_at', '>=', $debutMoisPrecedent)
+            ->where('terminee_at', '<', $debutMois);
+
+        $nbTerminees = (clone $terminees)->count();
+        $total = (float) (clone $terminees)->sum('montant_final');
+
+        return [
+            // null tant qu'aucune demande n'a été acceptée ni refusée.
+            'tauxAcceptation' => $decidees > 0 ? (int) round($acceptees * 100 / $decidees) : null,
+            'refusees' => $refusees,
+            'annulees' => $parStatut[DemandeDevis::STATUT_ANNULEE] ?? 0,
+            'termineesMois' => (clone $ceMois)->count(),
+            'termineesMoisPrecedent' => (clone $moisPrecedent)->count(),
+            'revenusMoisPrecedent' => (float) (clone $moisPrecedent)->sum('montant_final'),
+            'panierMoyen' => $nbTerminees > 0 ? round($total / $nbTerminees) : 0,
+        ];
+    }
+
+    /** Répartition des notes et derniers avis publiés. */
+    private function reputation(Artisan $artisan): array
+    {
+        $publies = $artisan->avis()->where('statut_moderation', 'publie');
+
+        $parNote = (clone $publies)
+            ->select('note', DB::raw('count(*) as total'))
+            ->groupBy('note')
+            ->pluck('total', 'note');
+
+        $repartition = [];
+        for ($note = 5; $note >= 1; $note--) {
+            $repartition[(string) $note] = (int) ($parNote[$note] ?? 0);
+        }
+
+        return [
+            'repartition' => $repartition,
+            'derniersAvis' => AvisResource::collection(
+                (clone $publies)
+                    ->with('auteur:id,nom,prenom,avatar_url')
+                    ->latest()
+                    ->limit(3)
+                    ->get(),
+            ),
+        ];
+    }
+
+    /** Audience sur le fil : abonnés, publications, likes, stories. */
+    private function visibilite(User $utilisateur): array
+    {
+        $posts = Post::where('artisan_id', $utilisateur->id);
+        $stories = Story::visibles()->where('artisan_id', $utilisateur->id);
+
+        return [
+            'abonnes' => DB::table('follows')->where('artisan_id', $utilisateur->id)->count(),
+            'publications' => (clone $posts)->count(),
+            'likesRecus' => (int) (clone $posts)->sum('likes_count'),
+            'commentairesRecus' => (int) (clone $posts)->sum('comments_count'),
+            'storiesActives' => (clone $stories)->count(),
+            'vuesStories' => (int) (clone $stories)->sum('vues_count'),
         ];
     }
 

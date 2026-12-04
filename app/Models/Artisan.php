@@ -43,7 +43,7 @@ class Artisan extends Model
     protected $fillable = [
         'utilisateur_id', 'specialite', 'adresse', 'latitude', 'longitude',
         'bio', 'zone_intervention', 'rayon_km', 'note_moyenne', 'nb_avis',
-        'nb_missions_terminees', 'score_classement', 'statut_validation',
+        'nb_missions_terminees', 'score_classement', 'statut_validation', 'motif_refus',
         'local_professionnel', 'valide_at',
     ];
 

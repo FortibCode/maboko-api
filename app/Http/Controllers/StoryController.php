@@ -25,8 +25,11 @@ class StoryController extends Controller
     {
         $suivis = $request->user()->abonnementsArtisans()->pluck('users.id');
 
+        $moi = $request->user()->id;
+
         $stories = Story::visibles()
-            ->with('artisan:id,nom,prenom,avatar_url')
+            ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id'])
+            ->withExists(['vues as deja_vue' => fn ($q) => $q->where('user_id', $moi)])
             ->when(
                 $suivis->isNotEmpty(),
                 fn ($r) => $r->whereIn('artisan_id', $suivis->push($request->user()->id)),
@@ -40,30 +43,43 @@ class StoryController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        // Sans « type », l'ancienne application envoie une photo : on garde
+        // ce comportement par défaut.
         $donnees = $request->validate([
-            'media_url' => 'required|string',
-            'legende' => 'sometimes|nullable|string|max:255',
+            'type' => 'sometimes|in:image,video,texte',
+            'media_url' => 'required_unless:type,texte|nullable|string',
+            'legende' => 'required_if:type,texte|nullable|string|max:500',
+            'couleur_fond' => ['sometimes', 'nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
         ]);
 
-        try {
-            $url = $this->media->enregistrerImage($donnees['media_url'], 'stories');
-        } catch (RuntimeException $e) {
-            return response()->json([
-                'message' => $e->getMessage(),
-                'errors' => ['media_url' => [$e->getMessage()]],
-            ], 422);
+        $type = $donnees['type'] ?? Story::TYPE_IMAGE;
+        $url = null;
+
+        if ($type !== Story::TYPE_TEXTE) {
+            try {
+                $url = $type === Story::TYPE_VIDEO
+                    ? $this->media->enregistrerVideo($donnees['media_url'], 'stories')
+                    : $this->media->enregistrerImage($donnees['media_url'], 'stories');
+            } catch (RuntimeException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['media_url' => [$e->getMessage()]],
+                ], 422);
+            }
         }
 
         $story = Story::create([
             'artisan_id' => $request->user()->id,
+            'type' => $type,
             'media_url' => $url,
             'legende' => $donnees['legende'] ?? null,
+            'couleur_fond' => $type === Story::TYPE_TEXTE ? ($donnees['couleur_fond'] ?? '#B35B28') : null,
             'expire_at' => now()->addHours(self::DUREE_HEURES),
         ]);
 
         return response()->json([
             'message' => 'Story publiée pour 24 heures.',
-            'story' => new StoryResource($story->load('artisan:id,nom,prenom,avatar_url')),
+            'story' => new StoryResource($story->load('artisan:id,nom,prenom,avatar_url,role')),
         ], 201);
     }
 
@@ -79,8 +95,16 @@ class StoryController extends Controller
             ->get()
             ->map(fn (Story $story) => [
                 'id' => $story->id,
-                'media_url' => $story->media_url,
+                'type' => $story->type ?? Story::TYPE_IMAGE,
+                // Clés camelCase lues par l'application, comme /stories.
+                'mediaUrl' => $story->media_url,
                 'legende' => $story->legende,
+                'couleurFond' => $story->couleur_fond,
+                'vuesCount' => $story->vues_count,
+                'publieLe' => $story->created_at?->toIso8601String(),
+                'expireLe' => $story->expire_at->toIso8601String(),
+                // Anciennes clés, gardées pour les versions déjà installées.
+                'media_url' => $story->media_url,
                 'vues_count' => $story->vues_count,
                 'expire_at' => $story->expire_at->toIso8601String(),
             ]);

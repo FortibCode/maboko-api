@@ -34,9 +34,14 @@ class PostController extends Controller
         $suivis = $utilisateur->abonnementsArtisans()->pluck('users.id');
 
         $requete = Post::query()
-            ->with(['artisan:id,nom,prenom,avatar_url', 'medias'])
+            ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'medias'])
             ->withLikeDe($utilisateur->id)
+            ->withEnregistrementDe($utilisateur->id)
             ->latest();
+
+        if ($request->boolean('enregistres')) {
+            $requete->whereHas('enregistrements', fn ($q) => $q->where('user_id', $utilisateur->id));
+        }
 
         if ($request->boolean('abonnements') && $suivis->isNotEmpty()) {
             $requete->whereIn('artisan_id', $suivis->push($utilisateur->id));
@@ -49,13 +54,20 @@ class PostController extends Controller
             $requete->where('artisan_id', $request->integer('artisan'));
         }
 
+        // Onglets du profil public : publications avec vidéo, ou photos seules.
+        if ($request->input('type') === 'videos') {
+            $requete->whereHas('medias', fn ($q) => $q->where('type', PostMedia::TYPE_VIDEO));
+        } elseif ($request->input('type') === 'photos') {
+            $requete->whereDoesntHave('medias', fn ($q) => $q->where('type', PostMedia::TYPE_VIDEO));
+        }
+
         return PostResource::collection($requete->cursorPaginate(15));
     }
 
     public function store(Request $request): JsonResponse
     {
         $donnees = $request->validate([
-            'artisan_category' => 'required|string|max:255',
+            'artisan_category' => 'sometimes|nullable|string|max:255',
             'description' => 'required|string|max:2000',
             // Une image seule, ou une galerie : les deux formes sont acceptées.
             'image_url' => 'required_without:medias|string',
@@ -65,9 +77,20 @@ class PostController extends Controller
 
         $sources = $donnees['medias'] ?? [$donnees['image_url']];
 
+        // Une seule vidéo par publication : au-delà, la requête dépasserait
+        // la taille acceptée par le serveur.
+        $estVideo = fn (string $source) => str_starts_with($source, 'data:video/');
+        if (count(array_filter($sources, $estVideo)) > 1) {
+            $message = 'Une seule vidéo par publication.';
+
+            return response()->json(['message' => $message, 'errors' => ['medias' => [$message]]], 422);
+        }
+
         try {
-            $urls = array_map(
-                fn (string $source) => $this->media->enregistrerImage($source, 'publications'),
+            $medias = array_map(
+                fn (string $source) => $estVideo($source)
+                    ? ['url' => $this->media->enregistrerVideo($source, 'publications'), 'type' => PostMedia::TYPE_VIDEO]
+                    : ['url' => $this->media->enregistrerImage($source, 'publications'), 'type' => PostMedia::TYPE_IMAGE],
                 $sources,
             );
         } catch (RuntimeException $e) {
@@ -77,19 +100,24 @@ class PostController extends Controller
             ], 422);
         }
 
-        $post = DB::transaction(function () use ($donnees, $request, $urls) {
+        $categorie = trim((string) ($donnees['artisan_category'] ?? ''));
+        if ($categorie === '') {
+            $categorie = $request->user()->estArtisan() ? 'Réalisation' : 'Publication client';
+        }
+
+        $post = DB::transaction(function () use ($donnees, $request, $medias, $categorie) {
             // L'auteur vient du jeton, jamais du corps de la requête.
             $post = Post::create([
                 'artisan_id' => $request->user()->id,
-                'artisan_category' => $donnees['artisan_category'],
+                'artisan_category' => $categorie,
                 'description' => $donnees['description'],
-                'image_url' => $urls[0],
+                'image_url' => $medias[0]['url'],
                 'likes_count' => 0,
                 'comments_count' => 0,
             ]);
 
-            foreach ($urls as $ordre => $url) {
-                PostMedia::create(['post_id' => $post->id, 'url' => $url, 'ordre' => $ordre]);
+            foreach ($medias as $ordre => $media) {
+                PostMedia::create(['post_id' => $post->id, 'url' => $media['url'], 'type' => $media['type'], 'ordre' => $ordre]);
             }
 
             return $post;
@@ -97,7 +125,7 @@ class PostController extends Controller
 
         return response()->json([
             'message' => 'Publication enregistrée.',
-            'post' => new PostResource($post->load(['artisan:id,nom,prenom,avatar_url', 'medias'])),
+            'post' => new PostResource($post->load(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'medias'])),
         ], 201);
     }
 

@@ -12,17 +12,22 @@ use Illuminate\Support\Carbon;
  * Course « Allô Chauffeur » (§4.3, §5.3).
  *
  * @property int $id
+ * @property int|null $course_parent_id
  * @property int|null $chauffeur_id
+ * @property int|null $chauffeur_cible_id
  * @property int|null $chauffeur_propose_id Chauffeur qui a fait une contre-proposition
  * @property int $utilisateur_id
  * @property string $statut
  * @property string $type_vehicule
+ * @property Carbon|null $heure_souhaitee
  * @property float|null $distance_prise_en_charge Distance chauffeur → départ, ajoutée aux propositions
  * @property Carbon|null $acceptee_at
  * @property Carbon|null $prise_en_charge_at
  * @property Carbon|null $terminee_at
  * @property Carbon|null $created_at
+ * @property-read Course|null $courseParent
  * @property-read Chauffeur|null $chauffeur
+ * @property-read Chauffeur|null $chauffeurCible
  * @property-read Chauffeur|null $chauffeurPropose
  * @property-read User $client
  */
@@ -59,7 +64,9 @@ class Course extends Model
     protected $table = 'courses';
 
     protected $fillable = [
+        'course_parent_id',
         'chauffeur_id',
+        'chauffeur_cible_id',
         'chauffeur_propose_id',
         'utilisateur_id',
         'lieu_depart',
@@ -69,6 +76,7 @@ class Course extends Model
         'arrivee_latitude',
         'arrivee_longitude',
         'type_vehicule',
+        'heure_souhaitee',
         'distance_km',
         'duree_estimee_min',
         'tarif_estime',
@@ -97,15 +105,26 @@ class Course extends Model
             'prix_client' => 'decimal:2',
             'prix_chauffeur' => 'decimal:2',
             'prix' => 'decimal:2',
+            'heure_souhaitee' => 'datetime',
             'acceptee_at' => 'datetime',
             'prise_en_charge_at' => 'datetime',
             'terminee_at' => 'datetime',
         ];
     }
 
+    public function courseParent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'course_parent_id');
+    }
+
     public function chauffeur(): BelongsTo
     {
         return $this->belongsTo(Chauffeur::class, 'chauffeur_id');
+    }
+
+    public function chauffeurCible(): BelongsTo
+    {
+        return $this->belongsTo(Chauffeur::class, 'chauffeur_cible_id');
     }
 
     public function chauffeurPropose(): BelongsTo

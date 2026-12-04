@@ -11,6 +11,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Services\MediaService;
 use App\Services\ServiceNotification;
+use App\Services\SuiviModificationsProfil;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -26,6 +27,7 @@ class ConversationController extends Controller
     public function __construct(
         private MediaService $media,
         private ServiceNotification $notifications,
+        private SuiviModificationsProfil $suivi,
     ) {}
 
     /**
@@ -145,13 +147,38 @@ class ConversationController extends Controller
         $donnees = $request->validate([
             'contenu' => 'required_without:media|nullable|string|max:2000',
             'media' => 'required_without:contenu|nullable|string',
+            'type_media' => 'sometimes|nullable|string|in:image,audio,fichier',
+            'nom_fichier' => 'sometimes|nullable|string|max:255',
         ]);
 
         $mediaUrl = null;
+        $typeMessage = 'texte';
+        $nomFichier = $donnees['nom_fichier'] ?? null;
 
         if (! empty($donnees['media'])) {
+            $typeDemande = $donnees['type_media'] ?? null;
+
+            if ($typeDemande === null) {
+                if (Str::startsWith($donnees['media'], 'data:audio/')) {
+                    $typeDemande = 'audio';
+                } elseif (Str::startsWith($donnees['media'], 'data:image/')) {
+                    $typeDemande = 'image';
+                } else {
+                    $typeDemande = 'fichier';
+                }
+            }
+
             try {
-                $mediaUrl = $this->media->enregistrerImage($donnees['media'], 'messages');
+                if ($typeDemande === 'audio') {
+                    $mediaUrl = $this->media->enregistrerAudio($donnees['media'], 'messages/vocaux');
+                    $typeMessage = 'audio';
+                } elseif ($typeDemande === 'fichier') {
+                    $mediaUrl = $this->media->enregistrerFichier($donnees['media'], 'messages/fichiers', $nomFichier);
+                    $typeMessage = 'fichier';
+                } else {
+                    $mediaUrl = $this->media->enregistrerImage($donnees['media'], 'messages');
+                    $typeMessage = 'image';
+                }
             } catch (RuntimeException $e) {
                 return response()->json([
                     'message' => $e->getMessage(),
@@ -160,13 +187,14 @@ class ConversationController extends Controller
             }
         }
 
-        $message = DB::transaction(function () use ($conversation, $request, $donnees, $mediaUrl) {
+        $message = DB::transaction(function () use ($conversation, $request, $donnees, $mediaUrl, $typeMessage, $nomFichier) {
             $message = Message::create([
                 'conversation_id' => $conversation->id,
                 'expediteur_id' => $request->user()->id,
                 'contenu' => $donnees['contenu'] ?? null,
                 'media_url' => $mediaUrl,
-                'type' => $mediaUrl ? 'image' : 'texte',
+                'nom_fichier' => $nomFichier,
+                'type' => $typeMessage,
             ]);
 
             // Sert au tri de la liste des conversations.
@@ -183,6 +211,9 @@ class ConversationController extends Controller
 
         $message->load('expediteur:id,nom,prenom,avatar_url');
 
+        // Réponse d'un chauffeur à une demande de justification.
+        $this->suivi->enregistrerReponse($conversation, $request->user(), $message);
+
         // Diffusé en temps réel aux autres participants (§7.2 : moins de
         // deux secondes d'affichage).
         MessageEnvoye::dispatch($message);
@@ -191,6 +222,12 @@ class ConversationController extends Controller
         // n'est pas « important » au sens du repli SMS : il n'appelle pas
         // d'action immédiate, et le coût du SMS ne se justifie pas.
         $expediteurId = $request->user()->id;
+        $apercuDefaut = match ($typeMessage) {
+            'audio' => 'Message vocal',
+            'fichier' => $nomFichier ? "Fichier : {$nomFichier}" : 'Fichier joint',
+            'image' => 'Photo',
+            default => 'Message',
+        };
 
         /** @var User $participant */
         foreach ($conversation->participants as $participant) {
@@ -201,7 +238,7 @@ class ConversationController extends Controller
             $this->notifications->notifier(
                 $participant,
                 trim(($request->user()->prenom ?? '').' '.$request->user()->nom),
-                Str::limit($message->contenu ?? 'Photo', 80),
+                Str::limit($message->contenu ?? $apercuDefaut, 80),
                 type: 'message',
                 donnees: ['conversation_id' => $conversation->id],
             );
@@ -239,24 +276,7 @@ class ConversationController extends Controller
     /** Ouvre ou récupère le fil de support Maboko. */
     public function support(Request $request): JsonResponse
     {
-        $moi = $request->user();
-
-        $conversation = Conversation::where('type', Conversation::TYPE_SUPPORT)
-            ->whereHas('participants', fn ($r) => $r->where('users.id', $moi->id))
-            ->first();
-
-        if (! $conversation) {
-            $conversation = Conversation::create(['type' => Conversation::TYPE_SUPPORT]);
-
-            // Le support est rattaché à l'équipe d'administration ; s'il n'y a
-            // pas encore d'administrateur, le fil reste ouvert côté client seul.
-            $participants = [$moi->id];
-            if ($admin = User::where('role', User::ROLE_ADMIN)->value('id')) {
-                $participants[] = $admin;
-            }
-
-            $conversation->participants()->attach($participants);
-        }
+        $conversation = $this->suivi->conversationSupport($request->user());
 
         return response()->json([
             'conversation' => new ConversationResource(

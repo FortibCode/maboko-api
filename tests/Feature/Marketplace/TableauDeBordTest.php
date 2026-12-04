@@ -5,8 +5,11 @@ namespace Tests\Feature\Marketplace;
 use App\Models\Artisan;
 use App\Models\Avis;
 use App\Models\DemandeDevis;
+use App\Models\Post;
+use App\Models\Story;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -84,6 +87,49 @@ class TableauDeBordTest extends TestCase
             ->assertJsonPath('abonnement.slug', 'gratuit')
             // Seules les missions à traiter remontent sur le tableau de bord.
             ->assertJsonCount(1, 'dernieresDemandes');
+    }
+
+    public function test_le_tableau_de_bord_artisan_est_detaille(): void
+    {
+        $artisan = Artisan::factory()->create(['statut_validation' => Artisan::VALIDATION_VALIDE]);
+        $client = User::factory()->create(['role' => User::ROLE_CLIENT]);
+        $proprietaire = $artisan->utilisateur;
+
+        DemandeDevis::factory()->statut(DemandeDevis::STATUT_TERMINEE)->create([
+            'client_id' => $client->id, 'artisan_id' => $artisan->id,
+            'montant_final' => 100000, 'terminee_at' => now(),
+        ]);
+        DemandeDevis::factory()->statut(DemandeDevis::STATUT_ACCEPTEE)->create([
+            'client_id' => $client->id, 'artisan_id' => $artisan->id,
+        ]);
+        DemandeDevis::factory()->statut(DemandeDevis::STATUT_REFUSEE)->create([
+            'client_id' => $client->id, 'artisan_id' => $artisan->id,
+        ]);
+
+        Avis::create(['auteur_id' => $client->id, 'artisan_id' => $artisan->id, 'note' => 5, 'commentaire' => 'Top']);
+        Avis::create(['auteur_id' => $client->id, 'artisan_id' => $artisan->id, 'note' => 3]);
+
+        Post::create(['artisan_id' => $proprietaire->id, 'artisan_category' => 'menuiserie', 'image_url' => 'p.jpg', 'description' => 'Cuisine', 'likes_count' => 7, 'comments_count' => 2]);
+        Story::create(['artisan_id' => $proprietaire->id, 'media_url' => 's.jpg', 'vues_count' => 4, 'expire_at' => now()->addDay()]);
+        DB::table('follows')->insert(['follower_id' => $client->id, 'artisan_id' => $proprietaire->id]);
+
+        Sanctum::actingAs($proprietaire);
+
+        $this->getJson('/api/v1/tableau-de-bord')
+            ->assertOk()
+            ->assertJsonPath('performance.tauxAcceptation', 67)
+            ->assertJsonPath('performance.refusees', 1)
+            ->assertJsonPath('performance.termineesMois', 1)
+            ->assertJsonPath('performance.panierMoyen', 100000)
+            ->assertJsonPath('reputation.repartition.5', 1)
+            ->assertJsonPath('reputation.repartition.3', 1)
+            ->assertJsonCount(2, 'reputation.derniersAvis')
+            ->assertJsonPath('visibilite.abonnes', 1)
+            ->assertJsonPath('visibilite.publications', 1)
+            ->assertJsonPath('visibilite.likesRecus', 7)
+            ->assertJsonPath('visibilite.commentairesRecus', 2)
+            ->assertJsonPath('visibilite.storiesActives', 1)
+            ->assertJsonPath('visibilite.vuesStories', 4);
     }
 
     public function test_un_compte_artisan_sans_fiche_est_invite_a_la_completer(): void

@@ -39,6 +39,7 @@ class Chauffeur extends Model
         'note_moyenne',
         'nb_courses_terminees',
         'statut_validation',
+        'motif_refus',
         'en_ligne',
         'valide_at',
     ];

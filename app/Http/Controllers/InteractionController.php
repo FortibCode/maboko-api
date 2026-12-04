@@ -7,6 +7,7 @@ use App\Models\Commentaire;
 use App\Models\Follow;
 use App\Models\Like;
 use App\Models\Post;
+use App\Models\PostEnregistrement;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -142,5 +143,34 @@ class InteractionController extends Controller
         Follow::create(['follower_id' => $utilisateur->id, 'artisan_id' => $artisan->id]);
 
         return response()->json(['message' => 'Vous suivez cet artisan.', 'abonne' => true], 201);
+    }
+
+    /** Enregistre ou retire une publication des enregistrements personnels (distinct des favoris). */
+    public function basculerEnregistrement(Request $request, Post $post): JsonResponse
+    {
+        $utilisateurId = $request->user()->id;
+
+        $enregistrement = PostEnregistrement::where('user_id', $utilisateurId)
+            ->where('post_id', $post->id)
+            ->first();
+
+        if ($enregistrement) {
+            $enregistrement->delete();
+
+            return response()->json([
+                'message' => 'Publication retirée des enregistrements.',
+                'enregistre' => false,
+            ]);
+        }
+
+        PostEnregistrement::create([
+            'user_id' => $utilisateurId,
+            'post_id' => $post->id,
+        ]);
+
+        return response()->json([
+            'message' => 'Publication enregistrée.',
+            'enregistre' => true,
+        ], 201);
     }
 }

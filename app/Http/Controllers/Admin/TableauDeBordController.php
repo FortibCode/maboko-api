@@ -10,6 +10,7 @@ use App\Models\Commission;
 use App\Models\Course;
 use App\Models\DemandeDevis;
 use App\Models\Litige;
+use App\Models\ModificationProfil;
 use App\Models\Report;
 use App\Models\Transaction;
 use App\Models\User;
@@ -122,6 +123,8 @@ class TableauDeBordController extends Controller
             'chauffeursAValider' => Chauffeur::where('statut_validation', Artisan::VALIDATION_EN_ATTENTE)->count(),
             'identitesAVerifier' => VerificationIdentite::where('statut', 'en_attente')->count(),
             'litigesOuverts' => Litige::whereIn('statut', ['ouvert', 'en_cours'])->count(),
+            // Profils chauffeur modifiés, pas encore clos par l'administration.
+            'justifications' => ModificationProfil::where('statut', '!=', ModificationProfil::STATUT_TRAITEE)->count(),
         ];
     }
 }

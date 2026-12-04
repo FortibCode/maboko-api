@@ -243,6 +243,11 @@ class User extends Authenticatable
         return $this->hasMany(Favori::class);
     }
 
+    public function postsEnregistres(): HasMany
+    {
+        return $this->hasMany(PostEnregistrement::class);
+    }
+
     public function conversations(): BelongsToMany
     {
         return $this->belongsToMany(Conversation::class, 'conversation_participants')

@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\Auth\VerificateurJetonGoogle;
 use App\Services\MediaService;
 use App\Services\OtpService;
+use App\Services\SuiviModificationsProfil;
 use App\Services\SuppressionCompte;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,11 @@ use RuntimeException;
 
 class AuthController extends Controller
 {
-    public function __construct(private OtpService $otp, private MediaService $media) {}
+    public function __construct(
+        private OtpService $otp,
+        private MediaService $media,
+        private SuiviModificationsProfil $suivi,
+    ) {}
 
     /**
      * Connexion par e-mail ou par numero de telephone.
@@ -204,7 +209,11 @@ class AuthController extends Controller
         }
 
         $utilisateur = $request->user();
+        $ancienne = $utilisateur->avatar_url;
         $utilisateur->update(['avatar_url' => $url]);
+
+        // Chauffeur : toute modification du profil se justifie.
+        $this->suivi->signaler($utilisateur, ['avatar_url' => $ancienne], ['avatar_url' => $utilisateur->avatar_url]);
 
         return response()->json([
             'message' => 'Photo de profil mise a jour.',
@@ -252,10 +261,17 @@ class AuthController extends Controller
             $utilisateur->profilsRattaches()->update(['email' => $donnees['email']]);
         }
 
+        $avant = $utilisateur->only(array_keys($donnees));
         $utilisateur->update($donnees);
 
+        // Chauffeur : l'équipe Maboko demande pourquoi, par message.
+        $modification = $this->suivi->signaler($utilisateur, $avant, $utilisateur->only(array_keys($donnees)));
+
         return response()->json([
-            'message' => 'Profil mis a jour.',
+            'message' => $modification
+                ? 'Profil mis à jour. L’équipe Maboko vous demande de justifier ces modifications dans Messages.'
+                : 'Profil mis a jour.',
+            'justificationDemandee' => $modification !== null,
             'user' => $utilisateur->fresh(),
         ]);
     }
@@ -263,7 +279,10 @@ class AuthController extends Controller
     /** Retrait de la photo de profil. */
     public function supprimerAvatar(Request $request): JsonResponse
     {
-        $request->user()->update(['avatar_url' => null]);
+        $utilisateur = $request->user();
+        $ancienne = $utilisateur->avatar_url;
+        $utilisateur->update(['avatar_url' => null]);
+        $this->suivi->signaler($utilisateur, ['avatar_url' => $ancienne], ['avatar_url' => null]);
 
         return response()->json(['message' => 'Photo de profil retiree.', 'avatarUrl' => null]);
     }

@@ -18,6 +18,7 @@ class MessageResource extends JsonResource
             'conversationId' => $this->resource->conversation_id,
             'contenu' => $this->resource->contenu,
             'mediaUrl' => $this->resource->media_url,
+            'nomFichier' => $this->resource->nom_fichier,
             'type' => $this->resource->type,
             'expediteur' => [
                 'id' => $this->resource->expediteur_id,

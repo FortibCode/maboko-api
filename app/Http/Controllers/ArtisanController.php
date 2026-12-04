@@ -28,12 +28,17 @@ class ArtisanController extends Controller
     public function index(RechercheArtisanRequest $request): ResourceCollection
     {
         $filtres = $request->validated();
+        $utilisateurId = $request->user()?->id;
 
         $requete = Artisan::query()
             ->valides()
             // Un compte archivé par son titulaire ne reçoit plus de demandes.
             ->whereHas('utilisateur', fn ($u) => $u->whereNull('archive_at'))
-            ->with(['utilisateur:id,nom,prenom,avatar_url,ville,quartier,role', 'metiers', 'badges', 'abonnementActif.plan']);
+            ->with(['utilisateur:id,nom,prenom,avatar_url,ville,quartier,role', 'metiers', 'badges', 'abonnementActif.plan'])
+            ->when(
+                $utilisateurId !== null,
+                fn ($r) => $r->withExists(['favoris as est_favori' => fn ($f) => $f->where('user_id', $utilisateurId)]),
+            );
 
         if (isset($filtres['metier'])) {
             $requete->parMetier($filtres['metier']);
@@ -193,7 +198,14 @@ class ArtisanController extends Controller
             ], 404);
         }
 
-        return new ArtisanResource($artisan);
+        // Le statut et le motif d'un refus ne regardent que l'artisan : ils
+        // ne figurent pas dans la fiche publique.
+        return (new ArtisanResource($artisan))->additional([
+            'validation' => [
+                'statut' => $artisan->statut_validation,
+                'motifRefus' => $artisan->motif_refus,
+            ],
+        ]);
     }
 
     public function update(MettreAJourArtisanRequest $request, Artisan $artisan): ArtisanResource
@@ -202,7 +214,16 @@ class ArtisanController extends Controller
 
         $donnees = $request->validated();
 
-        $artisan->update(collect($donnees)->except('metiers')->all());
+        $champs = collect($donnees)->except('metiers')->all();
+
+        // Fiche refusée puis corrigée : elle repasse en attente pour que
+        // l'administrateur la revoie, et l'ancien motif est effacé.
+        if ($artisan->statut_validation === Artisan::VALIDATION_REJETE) {
+            $champs['statut_validation'] = Artisan::VALIDATION_EN_ATTENTE;
+            $champs['motif_refus'] = null;
+        }
+
+        $artisan->update($champs);
 
         if (isset($donnees['metiers'])) {
             $artisan->metiers()->sync(

@@ -28,6 +28,25 @@ class MediaService
     /** Taille maximale acceptee pour un audio, en octets (3 Mo). */
     public const TAILLE_MAX_AUDIO = 3 * 1024 * 1024;
 
+    /** Taille maximale acceptee pour un document/fichier, en octets (10 Mo). */
+    public const TAILLE_MAX_FICHIER = 10 * 1024 * 1024;
+
+    /**
+     * Taille maximale acceptee pour une video de story, en octets (12 Mo).
+     *
+     * En base64, 12 Mo pesent environ 16 Mo dans le corps de la requete :
+     * c'est sous la limite post_max_size de 20 Mo fixee dans docker/php.ini.
+     */
+    public const TAILLE_MAX_VIDEO = 12 * 1024 * 1024;
+
+    private const TYPES_VIDEO_AUTORISES = [
+        'video/mp4' => 'mp4',
+        'video/quicktime' => 'mov',
+        'video/webm' => 'webm',
+        'video/3gpp' => '3gp',
+        'video/x-matroska' => 'mkv',
+    ];
+
     private const TYPES_AUTORISES = [
         'image/jpeg' => 'jpg',
         'image/png' => 'png',
@@ -46,6 +65,23 @@ class MediaService
         'audio/wav' => 'wav',
         'audio/x-wav' => 'wav',
         'audio/3gpp' => '3gp',
+    ];
+
+    private const TYPES_FICHIERS_AUTORISES = [
+        'application/pdf' => 'pdf',
+        'application/msword' => 'doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+        'application/vnd.ms-excel' => 'xls',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+        'application/vnd.ms-powerpoint' => 'ppt',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+        'text/plain' => 'txt',
+        'text/csv' => 'csv',
+        'application/zip' => 'zip',
+        'application/x-zip-compressed' => 'zip',
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
     ];
 
     /**
@@ -183,9 +219,71 @@ class MediaService
 
         $chemin = $dossier.'/'.Str::uuid().'.'.$extension;
 
+        return $this->stockerEtChemin($chemin, $binaire);
+    }
+
+    /**
+     * Enregistre un fichier joint (PDF, document, tableur, archive, image) envoyé en base64.
+     */
+    public function enregistrerFichier(string $valeur, string $dossier, ?string $nomOriginal = null): string
+    {
+        if (Str::startsWith($valeur, ['http://', 'https://'])) {
+            return $valeur;
+        }
+
+        [$binaire, $extension] = $this->decoderFichier($valeur, $nomOriginal);
+
+        $chemin = $dossier.'/'.Str::uuid().'.'.$extension;
+
+        return $this->stockerEtChemin($chemin, $binaire);
+    }
+
+    /**
+     * Enregistre une video envoyee en base64 (« data:video/mp4;base64,... »).
+     * Sert aux stories ; le retour est une URL publique.
+     */
+    public function enregistrerVideo(string $valeur, string $dossier): string
+    {
+        if (Str::startsWith($valeur, ['http://', 'https://'])) {
+            return $valeur;
+        }
+
+        if (! preg_match('#^data:(video/[a-z0-9.+-]+);base64,(.+)$#is', $valeur, $morceaux)) {
+            throw new RuntimeException('Format vidéo non reconnu.');
+        }
+
+        $typeMime = mb_strtolower($morceaux[1]);
+
+        if (! isset(self::TYPES_VIDEO_AUTORISES[$typeMime])) {
+            throw new RuntimeException('Format vidéo accepté : MP4, MOV, WebM ou 3GP.');
+        }
+
+        $binaire = base64_decode($morceaux[2], true);
+
+        if ($binaire === false) {
+            throw new RuntimeException("La vidéo n'a pas pu être lue.");
+        }
+
+        if (strlen($binaire) > self::TAILLE_MAX_VIDEO) {
+            throw new RuntimeException('Vidéo trop lourde : 12 Mo maximum (environ 30 secondes).');
+        }
+
+        $chemin = $dossier.'/'.Str::uuid().'.'.self::TYPES_VIDEO_AUTORISES[$typeMime];
+
+        return $this->stockerEtChemin($chemin, $binaire);
+    }
+
+    private function stockerEtChemin(string $chemin, string $binaire): string
+    {
         Storage::disk($this->disque())->put($chemin, $binaire);
 
-        return Storage::disk($this->disque())->url($chemin);
+        $url = Storage::disk($this->disque())->url($chemin);
+
+        if ($this->disque() === 'public') {
+            return parse_url($url, PHP_URL_PATH) ?: $url;
+        }
+
+        return $url;
     }
 
     /**
@@ -246,6 +344,44 @@ class MediaService
         }
 
         return [$binaire, self::TYPES_AUDIO_AUTORISES[$typeMime]];
+    }
+
+    /**
+     * Décode un fichier base64 et vérifie son format et sa taille.
+     *
+     * @return array{0: string, 1: string} binaire et extension
+     */
+    private function decoderFichier(string $valeur, ?string $nomOriginal = null): array
+    {
+        if (! preg_match('#^data:([^;]+);base64,(.+)$#is', $valeur, $morceaux)) {
+            throw new RuntimeException('Format de fichier non reconnu.');
+        }
+
+        $typeMime = mb_strtolower(trim($morceaux[1]));
+        $extension = self::TYPES_FICHIERS_AUTORISES[$typeMime] ?? null;
+
+        if ($extension === null && $typeMime === 'application/octet-stream' && $nomOriginal !== null) {
+            $extCandidate = mb_strtolower(pathinfo($nomOriginal, PATHINFO_EXTENSION));
+            if (in_array($extCandidate, array_unique(array_values(self::TYPES_FICHIERS_AUTORISES)), true)) {
+                $extension = $extCandidate;
+            }
+        }
+
+        if ($extension === null) {
+            throw new RuntimeException('Format accepté : PDF, Word, Excel, PowerPoint, TXT, CSV, ZIP ou image.');
+        }
+
+        $binaire = base64_decode($morceaux[2], true);
+
+        if ($binaire === false) {
+            throw new RuntimeException('Le fichier n’a pas pu être lu.');
+        }
+
+        if (strlen($binaire) > self::TAILLE_MAX_FICHIER) {
+            throw new RuntimeException('Fichier trop lourd : 10 Mo maximum.');
+        }
+
+        return [$binaire, $extension];
     }
 
     private function disque(): string

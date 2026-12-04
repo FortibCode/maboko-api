@@ -19,8 +19,11 @@ class CourseResource extends JsonResource
 
         return [
             'id' => $this->resource->id,
+            'courseParentId' => $this->resource->course_parent_id,
+            'estSuiteDeCourse' => $this->resource->course_parent_id !== null,
             'statut' => $this->resource->statut,
             'typeVehicule' => $this->resource->type_vehicule,
+            'heureSouhaitee' => $this->resource->heure_souhaitee?->toIso8601String(),
 
             'depart' => [
                 'adresse' => $this->resource->lieu_depart,

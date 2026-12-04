@@ -113,7 +113,10 @@ class ComptesController extends Controller
     {
         $donnees = $request->validate([
             'decision' => 'required|in:valide,rejete',
-            'motif' => 'sometimes|nullable|string|max:500',
+            // Un refus doit être expliqué : l'utilisateur doit savoir quoi corriger.
+            'motif' => 'required_if:decision,rejete|nullable|string|max:500',
+        ], [
+            'motif.required_if' => "Indiquez le motif du refus : il sera transmis à l'utilisateur.",
         ]);
 
         $fiche = $type === 'artisans' ? Artisan::find($id) : Chauffeur::find($id);
@@ -130,6 +133,7 @@ class ComptesController extends Controller
         $fiche->update([
             'statut_validation' => $donnees['decision'],
             'valide_at' => $donnees['decision'] === 'valide' ? now() : null,
+            'motif_refus' => $donnees['decision'] === 'rejete' ? trim($donnees['motif']) : null,
         ]);
 
         $this->journal->enregistrer(

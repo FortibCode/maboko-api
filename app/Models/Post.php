@@ -17,6 +17,7 @@ use Illuminate\Support\Carbon;
  * @property int $likes_count
  * @property int $comments_count
  * @property bool|null $aime_par_utilisateur Ajouté par le scope withLikeDe()
+ * @property bool|null $enregistre_par_utilisateur Ajouté par le scope withEnregistrementDe()
  * @property-read string|null $image_url URL absolue, construite à la lecture
  * @property Carbon|null $created_at
  * @property-read User|null $artisan
@@ -50,6 +51,11 @@ class Post extends Model
         return $this->morphMany(Like::class, 'likeable');
     }
 
+    public function enregistrements(): HasMany
+    {
+        return $this->hasMany(PostEnregistrement::class);
+    }
+
     /**
      * Indique, pour chaque publication du fil, si l'utilisateur l'a déjà aimée.
      *
@@ -63,6 +69,20 @@ class Post extends Model
                 ->selectRaw('1')
                 ->whereColumn('likeable_id', 'posts.id')
                 ->where('likeable_type', self::class)
+                ->where('user_id', $utilisateurId)
+                ->limit(1),
+        ]);
+    }
+
+    /**
+     * Indique si l'utilisateur connecté a enregistré la publication.
+     */
+    public function scopeWithEnregistrementDe(Builder $requete, int $utilisateurId): Builder
+    {
+        return $requete->addSelect([
+            'enregistre_par_utilisateur' => PostEnregistrement::query()
+                ->selectRaw('1')
+                ->whereColumn('post_id', 'posts.id')
                 ->where('user_id', $utilisateurId)
                 ->limit(1),
         ]);

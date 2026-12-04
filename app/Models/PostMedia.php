@@ -11,6 +11,10 @@ class PostMedia extends Model
 {
     protected $table = 'post_medias';
 
+    public const TYPE_IMAGE = 'image';
+
+    public const TYPE_VIDEO = 'video';
+
     protected $fillable = ['post_id', 'url', 'type', 'ordre'];
 
     public function post(): BelongsTo

@@ -27,6 +27,7 @@ class ChauffeurAdminResource extends JsonResource
             'plaque' => $this->resource->plaque_immatriculation,
             'permis' => $this->resource->permis_conduire,
             'statutValidation' => $this->resource->statut_validation,
+            'motifRefus' => $this->resource->motif_refus,
             'compteSuspendu' => $utilisateur->statut === User::STATUT_SUSPENDU,
             'enLigne' => (bool) $this->resource->en_ligne,
             'nbCoursesTerminees' => $this->resource->nb_courses_terminees,

@@ -92,6 +92,58 @@ class GestionComptesTest extends TestCase
         ]);
     }
 
+    public function test_un_refus_sans_motif_est_refuse(): void
+    {
+        $artisan = Artisan::factory()->create(['statut_validation' => Artisan::VALIDATION_EN_ATTENTE]);
+
+        $this->postJson("/api/v1/admin/artisans/{$artisan->id}/validation", ['decision' => 'rejete'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('motif');
+
+        $this->assertSame(Artisan::VALIDATION_EN_ATTENTE, $artisan->fresh()->statut_validation);
+    }
+
+    public function test_le_motif_du_refus_est_conserve_sur_la_fiche(): void
+    {
+        $chauffeur = Chauffeur::factory()->create(['statut_validation' => Chauffeur::VALIDATION_EN_ATTENTE]);
+
+        $this->postJson("/api/v1/admin/chauffeurs/{$chauffeur->id}/validation", [
+            'decision' => 'rejete',
+            'motif' => 'Permis expiré.',
+        ])->assertOk();
+
+        $this->assertSame('Permis expiré.', $chauffeur->fresh()->motif_refus);
+
+        $this->getJson('/api/v1/admin/chauffeurs?statut=rejete')
+            ->assertOk()
+            ->assertJsonPath('data.0.motifRefus', 'Permis expiré.');
+
+        // Validé ensuite : le motif disparaît.
+        $this->postJson("/api/v1/admin/chauffeurs/{$chauffeur->id}/validation", ['decision' => 'valide'])->assertOk();
+        $this->assertNull($chauffeur->fresh()->motif_refus);
+    }
+
+    public function test_un_artisan_refuse_qui_corrige_sa_fiche_repasse_en_attente(): void
+    {
+        $artisan = Artisan::factory()->create([
+            'statut_validation' => Artisan::VALIDATION_REJETE,
+            'motif_refus' => 'Bio vide.',
+        ]);
+
+        Sanctum::actingAs($artisan->utilisateur);
+
+        $this->getJson('/api/v1/tableau-de-bord')
+            ->assertOk()
+            ->assertJsonPath('validation.statut', 'rejete')
+            ->assertJsonPath('validation.motifRefus', 'Bio vide.');
+
+        $this->patchJson("/api/v1/artisans/{$artisan->id}", ['bio' => 'Menuisier depuis 15 ans à Brazzaville.'])
+            ->assertOk();
+
+        $this->assertSame(Artisan::VALIDATION_EN_ATTENTE, $artisan->fresh()->statut_validation);
+        $this->assertNull($artisan->fresh()->motif_refus);
+    }
+
     public function test_un_chauffeur_se_valide_par_la_meme_route(): void
     {
         $chauffeur = Chauffeur::factory()->create(['statut_validation' => Artisan::VALIDATION_EN_ATTENTE]);

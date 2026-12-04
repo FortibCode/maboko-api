@@ -14,15 +14,23 @@ use Illuminate\Support\Carbon;
  * Story : mise en avant d'un travail recent, visible 24 heures (§5.1.4).
  *
  * @property int $id
- * @property string $media_url
+ * @property string|null $media_url
+ * @property string $type image, video ou texte
  * @property string|null $legende
+ * @property string|null $couleur_fond
  * @property int $vues_count
  * @property Carbon $expire_at
  * @property-read User $artisan
  */
 class Story extends Model
 {
-    protected $fillable = ['artisan_id', 'media_url', 'type', 'legende', 'vues_count', 'expire_at'];
+    public const TYPE_IMAGE = 'image';
+
+    public const TYPE_VIDEO = 'video';
+
+    public const TYPE_TEXTE = 'texte';
+
+    protected $fillable = ['artisan_id', 'media_url', 'type', 'legende', 'couleur_fond', 'vues_count', 'expire_at'];
 
     protected function casts(): array
     {

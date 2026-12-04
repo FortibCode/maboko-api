@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\ComptesController;
 use App\Http\Controllers\Admin\FinancesController;
 use App\Http\Controllers\Admin\MetierController as AdminMetierController;
 use App\Http\Controllers\Admin\ModerationController;
+use App\Http\Controllers\Admin\ModificationProfilController;
 use App\Http\Controllers\Admin\NotificationBroadcastController;
 use App\Http\Controllers\Admin\PieceIdentiteController;
 use App\Http\Controllers\Admin\TableauDeBordController as AdminTableauDeBordController;
@@ -29,6 +30,7 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OtpController;
 use App\Http\Controllers\PaiementWebhookController;
 use App\Http\Controllers\PostController;
+use App\Http\Controllers\ProfilPublicController;
 use App\Http\Controllers\PubliciteController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StoryController;
@@ -140,6 +142,7 @@ Route::prefix('v1')->group(function () {
         // Réponse du client à la contre-proposition d'un chauffeur (§5.1.9)
         Route::post('/courses/{course}/accepter-prix', [CourseController::class, 'accepterPrix']);
         Route::post('/courses/{course}/refuser-prix', [CourseController::class, 'refuserPrix']);
+        Route::post('/courses/{course}/continuer', [CourseController::class, 'continuer']);
 
         Route::get('/chauffeur', [ChauffeurController::class, 'moi']);
         Route::post('/chauffeur', [ChauffeurController::class, 'enregistrerFiche']);
@@ -184,6 +187,12 @@ Route::prefix('v1')->group(function () {
             // Vérification d'identité
             Route::get('/verifications', [ModerationController::class, 'verifications']);
             Route::post('/verifications/{verification}', [ModerationController::class, 'traiterVerification']);
+
+            // Modifications de profil des chauffeurs et justifications
+            Route::get('/modifications-profil', [ModificationProfilController::class, 'index']);
+            Route::get('/modifications-profil/{modification}', [ModificationProfilController::class, 'show']);
+            Route::post('/modifications-profil/{modification}/reponse', [ModificationProfilController::class, 'repondre']);
+            Route::post('/modifications-profil/{modification}/cloture', [ModificationProfilController::class, 'cloturer']);
 
             // Litiges
             Route::get('/litiges', [ModerationController::class, 'litiges']);
@@ -252,6 +261,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/posts', [PostController::class, 'store']);
         Route::delete('/posts/{post}', [PostController::class, 'destroy']);
         Route::post('/posts/{post}/like', [InteractionController::class, 'basculerLike']);
+        Route::post('/posts/{post}/enregistrer', [InteractionController::class, 'basculerEnregistrement']);
         Route::get('/posts/{post}/commentaires', [InteractionController::class, 'commentaires']);
         Route::post('/posts/{post}/commentaires', [InteractionController::class, 'commenter']);
         Route::delete('/commentaires/{commentaire}', [InteractionController::class, 'supprimerCommentaire']);
@@ -265,6 +275,8 @@ Route::prefix('v1')->group(function () {
         Route::delete('/stories/{story}', [StoryController::class, 'destroy']);
 
         Route::post('/suivre/{artisan}', [InteractionController::class, 'basculerAbonnement']);
+        // Profil public façon Instagram (photo, bio, compteurs, publications).
+        Route::get('/profils/{utilisateur}', [ProfilPublicController::class, 'show'])->whereNumber('utilisateur');
         Route::apiResource('reports', ReportController::class)->only(['index', 'store']);
 
         Route::get('/bookings', [BookingController::class, 'index']);

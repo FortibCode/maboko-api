@@ -5,6 +5,7 @@ namespace Tests\Feature\Chauffeur;
 use App\Models\Chauffeur;
 use App\Models\Course;
 use App\Models\PositionChauffeur;
+use App\Models\RefusCourse;
 use App\Models\User;
 use Database\Seeders\TarifSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -170,6 +171,40 @@ class EspaceChauffeurTest extends TestCase
         $this->getJson('/api/v1/chauffeur/revenus')
             ->assertOk()
             ->assertJsonPath('aujourdhui', 0);
+    }
+
+    public function test_le_tableau_de_bord_detaille_l_activite(): void
+    {
+        $client = User::factory()->create();
+
+        foreach ([[now(), 2000, 4.5], [now(), 3000, 5.5], [now()->subMonthNoOverflow()->startOfMonth()->addDay(), 1000, 2]] as [$date, $tarif, $km]) {
+            Course::factory()->avecChauffeur($this->chauffeur)
+                ->statut(Course::STATUT_TERMINEE)
+                ->create([
+                    'utilisateur_id' => $client->id,
+                    'tarif_final' => $tarif,
+                    'distance_km' => $km,
+                    'terminee_at' => $date,
+                ]);
+        }
+        Course::factory()->avecChauffeur($this->chauffeur)
+            ->statut(Course::STATUT_ANNULEE)
+            ->create(['utilisateur_id' => $client->id, 'annulee_par' => 'client']);
+
+        $refusee = Course::factory()->create(['utilisateur_id' => $client->id]);
+        RefusCourse::create(['course_id' => $refusee->id, 'chauffeur_id' => $this->chauffeur->id]);
+
+        $reponse = $this->getJson('/api/v1/chauffeur/revenus')->assertOk();
+
+        $this->assertEqualsWithDelta(5000, $reponse->json('detail.revenusMois'), 0.01);
+        $this->assertEqualsWithDelta(1000, $reponse->json('detail.revenusMoisPrecedent'), 0.01);
+        $this->assertSame(2, $reponse->json('detail.coursesMois'));
+        $this->assertEqualsWithDelta(10, $reponse->json('detail.distanceMoisKm'), 0.01);
+        $this->assertEqualsWithDelta(2000, $reponse->json('detail.prixMoyen'), 0.01);
+        // 4 courses prises (3 terminées + 1 annulée) contre 1 refus : 80 %.
+        $this->assertSame(80, $reponse->json('detail.tauxAcceptation'));
+        $this->assertSame(1, $reponse->json('detail.annuleesParClient'));
+        $this->assertCount(3, $reponse->json('detail.dernieresCourses'));
     }
 
     public function test_les_revenus_sont_prives(): void

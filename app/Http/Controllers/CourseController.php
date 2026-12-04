@@ -9,6 +9,7 @@ use App\Http\Resources\CourseResource;
 use App\Models\Chauffeur;
 use App\Models\Course;
 use App\Models\RefusCourse;
+use App\Models\User;
 use App\Services\AppariementCourse;
 use App\Services\ServiceNotification;
 use App\Services\TarificationCourse;
@@ -83,7 +84,7 @@ class CourseController extends Controller
         }
 
         $donnees = $request->validated();
-        $estimation = $this->tarification->estimer(
+        $trajet = $this->calculerTrajet(
             (float) $donnees['depart_latitude'],
             (float) $donnees['depart_longitude'],
             (float) $donnees['arrivee_latitude'],
@@ -91,15 +92,24 @@ class CourseController extends Controller
             $donnees['type_vehicule'],
         );
 
-        $prixClient = $donnees['prix_client'] ?? $estimation['tarif'];
+        // Le client choisit désormais son prix librement (sans calcul forcé sur la distance).
+        $prixClient = isset($donnees['prix_client'])
+            ? (float) $donnees['prix_client']
+            : $this->tarifParDefaut(
+                (float) $donnees['depart_latitude'],
+                (float) $donnees['depart_longitude'],
+                (float) $donnees['arrivee_latitude'],
+                (float) $donnees['arrivee_longitude'],
+                $donnees['type_vehicule'],
+            );
 
         $course = Course::create([
             ...$donnees,
             'utilisateur_id' => $utilisateur->id,
             'statut' => Course::STATUT_RECHERCHE,
-            'distance_km' => $estimation['distanceKm'],
-            'duree_estimee_min' => $estimation['dureeMin'],
-            'tarif_estime' => $estimation['tarif'],
+            'distance_km' => $trajet['distanceKm'],
+            'duree_estimee_min' => $trajet['dureeMin'],
+            'tarif_estime' => $prixClient,
             'prix' => $prixClient,
             'prix_client' => $prixClient,
         ]);
@@ -124,6 +134,10 @@ class CourseController extends Controller
         }
 
         $courses = Course::query()
+            ->where(function ($query) use ($chauffeur) {
+                $query->whereNull('chauffeur_cible_id')
+                    ->orWhere('chauffeur_cible_id', $chauffeur->id);
+            })
             ->where(function ($query) use ($chauffeur) {
                 $query->where('statut', Course::STATUT_RECHERCHE)
                     ->orWhere(function ($q) use ($chauffeur) {
@@ -161,8 +175,18 @@ class CourseController extends Controller
             return response()->json(['message' => 'Aucune fiche chauffeur.'], 403);
         }
 
+        if ($course->chauffeur_cible_id !== null && $course->chauffeur_cible_id !== $chauffeur->id) {
+            return response()->json(['message' => 'Cette course est réservée à un autre chauffeur.'], 403);
+        }
+
         if ($course->type_vehicule !== $chauffeur->type_vehicule) {
             return response()->json(['message' => 'Cette course demande un autre type de véhicule.'], 422);
+        }
+
+        if (Course::where('chauffeur_id', $chauffeur->id)->actives()->exists()) {
+            return response()->json([
+                'message' => 'Signalez d’abord la fin de la course en cours avant de démarrer la suivante.',
+            ], 409);
         }
 
         if (! $this->appariement->attribuer($course, $chauffeur)) {
@@ -171,7 +195,9 @@ class CourseController extends Controller
 
         $course->refresh();
         $this->notifierClient($course, 'Chauffeur trouvé', 'Votre chauffeur arrive.', important: true);
-        $this->notifierAutresChauffeursCoursePrise($course, $chauffeur->id);
+        if ($course->chauffeur_cible_id === null) {
+            $this->notifierAutresChauffeursCoursePrise($course, $chauffeur->id);
+        }
 
         return $this->reponse($course, 'Course acceptée.');
     }
@@ -206,6 +232,10 @@ class CourseController extends Controller
             return response()->json(['message' => 'Aucune fiche chauffeur rattachée à ce compte.'], 403);
         }
 
+        if ($course->chauffeur_cible_id !== null && $course->chauffeur_cible_id !== $chauffeur->id) {
+            return response()->json(['message' => 'Cette course est réservée à un autre chauffeur.'], 403);
+        }
+
         if ($course->type_vehicule !== $chauffeur->type_vehicule) {
             return response()->json(['message' => 'Cette course demande un autre type de véhicule.'], 422);
         }
@@ -215,7 +245,13 @@ class CourseController extends Controller
         ]);
 
         $reservee = Course::whereKey($course->id)
-            ->where('statut', Course::STATUT_RECHERCHE)
+            ->where(function ($q) use ($chauffeur) {
+                $q->where('statut', Course::STATUT_RECHERCHE)
+                    ->orWhere(function ($sub) use ($chauffeur) {
+                        $sub->where('statut', Course::STATUT_NEGOCIATION)
+                            ->where('chauffeur_propose_id', $chauffeur->id);
+                    });
+            })
             ->whereNull('chauffeur_id')
             ->update([
                 'statut' => Course::STATUT_NEGOCIATION,
@@ -236,8 +272,10 @@ class CourseController extends Controller
             important: true,
         );
 
-        // Les autres chauffeurs sont informés que la course a été prise
-        $this->notifierAutresChauffeursCoursePrise($course, $chauffeur->id);
+        // Les autres chauffeurs sont informés que la course a été prise (sauf suite ciblée)
+        if ($course->chauffeur_cible_id === null) {
+            $this->notifierAutresChauffeursCoursePrise($course, $chauffeur->id);
+        }
 
         return $this->reponse($course, 'Proposition envoyée au client.');
     }
@@ -260,6 +298,12 @@ class CourseController extends Controller
             || Course::where('chauffeur_id', $chauffeur->id)->actives()->exists();
 
         if ($occupe) {
+            if ($course->chauffeur_cible_id === $chauffeur->id) {
+                return response()->json([
+                    'message' => 'Le chauffeur termine d’abord la course en cours. Signalez la fin de la course actuelle avant de démarrer celle-ci.',
+                ], 409);
+            }
+
             $this->rouvrir($course, $chauffeur);
 
             return response()->json([
@@ -366,8 +410,99 @@ class CourseController extends Controller
         $this->appariement->libererChauffeur($course);
         $course->chauffeur?->increment('nb_courses_terminees');
         $this->notifierClient($course, 'Course terminée', 'Merci d’avoir voyagé avec Maboko.');
+        $this->notifierAdminsFinCourse($course->fresh(['client', 'chauffeur.utilisateur']));
 
         return $this->reponse($course, 'Course terminée.');
+    }
+
+    /**
+     * Ajouter une nouvelle course sur la même course avec le même chauffeur et un nouveau prix.
+     * Le client et le chauffeur doivent toujours signaler la fin de chaque course.
+     */
+    public function continuer(Request $request, Course $course): JsonResponse
+    {
+        $this->authorize('negocier', $course);
+
+        if (! $course->chauffeur_id) {
+            return response()->json([
+                'message' => 'Aucun chauffeur n’est encore attribué à cette course.',
+            ], 422);
+        }
+
+        if (! in_array($course->statut, [Course::STATUT_PRISE_EN_CHARGE, Course::STATUT_TERMINEE], true)) {
+            return response()->json([
+                'message' => 'Vous pourrez ajouter une suite de course une fois pris en charge ou à la fin du trajet.',
+            ], 422);
+        }
+
+        $donnees = $request->validate([
+            'lieu_depart' => 'sometimes|nullable|string|max:255',
+            'lieu_arrivee' => 'required|string|max:255',
+            'depart_latitude' => 'sometimes|nullable|numeric|between:-90,90',
+            'depart_longitude' => 'sometimes|nullable|numeric|between:-180,180',
+            'arrivee_latitude' => 'required|numeric|between:-90,90',
+            'arrivee_longitude' => 'required|numeric|between:-180,180',
+            'prix_client' => 'required|numeric|min:100|max:1000000',
+            'heure_souhaitee' => 'sometimes|nullable|date',
+        ]);
+
+        $departLat = (float) ($donnees['depart_latitude'] ?? $course->arrivee_latitude);
+        $departLng = (float) ($donnees['depart_longitude'] ?? $course->arrivee_longitude);
+        $arriveeLat = (float) $donnees['arrivee_latitude'];
+        $arriveeLng = (float) $donnees['arrivee_longitude'];
+
+        $trajet = $this->calculerTrajet(
+            $departLat,
+            $departLng,
+            $arriveeLat,
+            $arriveeLng,
+            $course->type_vehicule,
+        );
+
+        $prixClient = (float) $donnees['prix_client'];
+
+        $suite = Course::create([
+            'course_parent_id' => $course->id,
+            'chauffeur_cible_id' => $course->chauffeur_id,
+            'utilisateur_id' => $request->user()->id,
+            'lieu_depart' => $donnees['lieu_depart'] ?? $course->lieu_arrivee,
+            'lieu_arrivee' => $donnees['lieu_arrivee'],
+            'depart_latitude' => $departLat,
+            'depart_longitude' => $departLng,
+            'arrivee_latitude' => $arriveeLat,
+            'arrivee_longitude' => $arriveeLng,
+            'type_vehicule' => $course->type_vehicule,
+            'heure_souhaitee' => $donnees['heure_souhaitee'] ?? null,
+            'statut' => Course::STATUT_RECHERCHE,
+            'distance_km' => $trajet['distanceKm'],
+            'duree_estimee_min' => $trajet['dureeMin'],
+            'tarif_estime' => $prixClient,
+            'prix' => $prixClient,
+            'prix_client' => $prixClient,
+        ]);
+
+        $course->loadMissing('chauffeur.utilisateur');
+        $chauffeurUser = $course->chauffeur?->utilisateur;
+        if ($chauffeurUser) {
+            $this->notifications->notifier(
+                $chauffeurUser,
+                'Suite de course proposée',
+                $suite->lieu_depart.' → '.$suite->lieu_arrivee
+                    .' · '.number_format($prixClient, 0, ',', ' ').' FCFA',
+                type: 'course_proposee',
+                donnees: ['course_id' => $suite->id],
+                important: true,
+            );
+        }
+
+        $message = $course->statut === Course::STATUT_TERMINEE
+            ? 'Nouvelle course envoyée au même chauffeur.'
+            : 'Nouvelle course ajoutée pour le même chauffeur. N’oubliez pas de signaler la fin de la course en cours.';
+
+        return response()->json([
+            'message' => $message,
+            'course' => new CourseResource($suite->load(['client'])),
+        ], 201);
     }
 
     public function annuler(Request $request, Course $course): JsonResponse
@@ -480,6 +615,70 @@ class CourseController extends Controller
         $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLon / 2) ** 2;
 
         return round($rayonTerre * 2 * atan2(sqrt($a), sqrt(1 - $a)), 1);
+    }
+
+    private function notifierAdminsFinCourse(?Course $course): void
+    {
+        if (! $course) {
+            return;
+        }
+
+        $admins = User::whereIn('role', [User::ROLE_ADMIN, User::ROLE_SUPER_ADMIN])
+            ->where('statut', User::STATUT_ACTIF)
+            ->get();
+
+        if ($admins->isEmpty()) {
+            return;
+        }
+
+        $clientNom = trim(($course->client?->prenom ?? '').' '.($course->client?->nom ?? '')) ?: 'Le client';
+        $chauffeurNom = trim(($course->chauffeur?->utilisateur?->prenom ?? '').' '.($course->chauffeur?->utilisateur?->nom ?? '')) ?: 'le chauffeur';
+        $montant = number_format((float) ($course->tarif_final ?? $course->tarifConvenu()), 0, ',', ' ');
+
+        foreach ($admins as $admin) {
+            $this->notifications->notifier(
+                $admin,
+                'Course terminée — client arrivé',
+                "{$clientNom} est bien arrivé(e) à {$course->lieu_arrivee} avec {$chauffeurNom} ({$montant} FCFA).",
+                type: 'course_terminee_admin',
+                donnees: ['course_id' => $course->id],
+            );
+        }
+    }
+
+    /**
+     * @return array{distanceKm: float, dureeMin: int}
+     */
+    private function calculerTrajet(
+        float $departLat,
+        float $departLng,
+        float $arriveeLat,
+        float $arriveeLng,
+        string $typeVehicule,
+    ): array {
+        $volDOiseau = $this->tarification->distanceKm($departLat, $departLng, $arriveeLat, $arriveeLng);
+        $distance = round($volDOiseau * 1.35, 2);
+        $vitesse = $typeVehicule === 'moto' ? 25 : 20;
+        $duree = (int) max(5, ceil($distance / $vitesse * 60));
+
+        return [
+            'distanceKm' => $distance,
+            'dureeMin' => $duree,
+        ];
+    }
+
+    private function tarifParDefaut(
+        float $departLat,
+        float $departLng,
+        float $arriveeLat,
+        float $arriveeLng,
+        string $typeVehicule,
+    ): float {
+        try {
+            return $this->tarification->estimer($departLat, $departLng, $arriveeLat, $arriveeLng, $typeVehicule)['tarif'];
+        } catch (\Throwable) {
+            return 1000.0;
+        }
     }
 
     private function ficheChauffeur(Request $request): ?Chauffeur
