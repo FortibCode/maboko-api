@@ -633,6 +633,10 @@ class CourseController extends Controller
 
         $clientNom = trim(($course->client?->prenom ?? '').' '.($course->client?->nom ?? '')) ?: 'Le client';
         $chauffeurNom = trim(($course->chauffeur?->utilisateur?->prenom ?? '').' '.($course->chauffeur?->utilisateur?->nom ?? '')) ?: 'le chauffeur';
+        $matricule = $course->chauffeur?->utilisateur?->matricule;
+        if ($matricule) {
+            $chauffeurNom .= " ({$matricule})";
+        }
         $montant = number_format((float) ($course->tarif_final ?? $course->tarifConvenu()), 0, ',', ' ');
 
         foreach ($admins as $admin) {

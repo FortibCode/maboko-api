@@ -43,6 +43,8 @@ class PostResource extends JsonResource
             // Calculé en une requête pour tout le fil, jamais post par post.
             'isLiked' => (bool) ($this->resource->aime_par_utilisateur ?? false),
             'isSaved' => (bool) ($this->resource->enregistre_par_utilisateur ?? false),
+            // L'auteur figure dans « Mes artisans de confiance » du lecteur.
+            'auteurEnConfiance' => (bool) ($this->resource->auteur_en_confiance ?? false),
             'publieLe' => $this->resource->created_at?->toIso8601String(),
         ];
     }

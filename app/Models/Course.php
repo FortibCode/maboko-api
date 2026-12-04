@@ -90,6 +90,7 @@ class Course extends Model
         'acceptee_at',
         'prise_en_charge_at',
         'terminee_at',
+        'alerte_fin_envoyee_at',
     ];
 
     protected function casts(): array
@@ -109,6 +110,7 @@ class Course extends Model
             'acceptee_at' => 'datetime',
             'prise_en_charge_at' => 'datetime',
             'terminee_at' => 'datetime',
+            'alerte_fin_envoyee_at' => 'datetime',
         ];
     }
 

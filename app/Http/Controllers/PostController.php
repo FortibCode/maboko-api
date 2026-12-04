@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\PostResource;
+use App\Models\Favori;
 use App\Models\Post;
 use App\Models\PostMedia;
 use App\Services\MediaService;
@@ -61,7 +62,21 @@ class PostController extends Controller
             $requete->whereDoesntHave('medias', fn ($q) => $q->where('type', PostMedia::TYPE_VIDEO));
         }
 
-        return PostResource::collection($requete->cursorPaginate(15));
+        $page = $requete->cursorPaginate(15);
+
+        // L'auteur est-il déjà dans « Mes artisans de confiance » ? Une seule
+        // requête pour toute la page.
+        $fiches = $page->getCollection()->map(fn (Post $post) => $post->artisan?->artisan?->id)->filter();
+        $deConfiance = Favori::where('user_id', $utilisateur->id)
+            ->whereIn('artisan_id', $fiches)
+            ->pluck('artisan_id')
+            ->flip();
+        $page->getCollection()->each(fn (Post $post) => $post->setAttribute(
+            'auteur_en_confiance',
+            $post->artisan?->artisan !== null && $deConfiance->has($post->artisan->artisan->id),
+        ));
+
+        return PostResource::collection($page);
     }
 
     public function store(Request $request): JsonResponse

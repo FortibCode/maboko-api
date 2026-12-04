@@ -68,6 +68,24 @@ class ProfilPublicTest extends TestCase
         $this->getJson("/api/v1/profils/{$id}")->assertJsonPath('data.videos', 1);
     }
 
+    public function test_le_fil_indique_si_l_auteur_est_un_artisan_de_confiance(): void
+    {
+        $artisan = Artisan::factory()->create();
+        $client = User::factory()->create(['role' => User::ROLE_CLIENT]);
+        Post::create([
+            'artisan_id' => $artisan->utilisateur_id, 'artisan_category' => 'Réalisation',
+            'image_url' => 'p.jpg', 'description' => 'Cuisine',
+        ]);
+
+        Sanctum::actingAs($client);
+        $this->getJson('/api/v1/posts')->assertJsonPath('data.0.auteurEnConfiance', false);
+
+        // L'étoile sur la publication ajoute l'artisan à « Mes artisans de confiance ».
+        $this->postJson("/api/v1/favoris/{$artisan->id}")->assertCreated();
+        $this->getJson('/api/v1/posts')->assertJsonPath('data.0.auteurEnConfiance', true);
+        $this->getJson('/api/v1/favoris')->assertOk()->assertJsonPath('data.0.id', $artisan->id);
+    }
+
     public function test_deux_videos_dans_une_publication_sont_refusees(): void
     {
         Sanctum::actingAs(Artisan::factory()->create()->utilisateur);

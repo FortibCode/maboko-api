@@ -125,6 +125,10 @@ class TableauDeBordController extends Controller
             'litigesOuverts' => Litige::whereIn('statut', ['ouvert', 'en_cours'])->count(),
             // Profils chauffeur modifiés, pas encore clos par l'administration.
             'justifications' => ModificationProfil::where('statut', '!=', ModificationProfil::STATUT_TRAITEE)->count(),
+            // Courses signalées par l'alerte automatique et toujours ouvertes.
+            'coursesNonTerminees' => Course::whereNotNull('alerte_fin_envoyee_at')
+                ->whereIn('statut', [Course::STATUT_ACCEPTEE, Course::STATUT_EN_ROUTE, Course::STATUT_PRISE_EN_CHARGE])
+                ->count(),
         ];
     }
 }

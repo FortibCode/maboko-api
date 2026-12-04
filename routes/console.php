@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\AlerterCoursesNonTerminees;
 use App\Console\Commands\RafraichirMusee;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -8,6 +9,13 @@ use Illuminate\Support\Facades\Schedule; // Si l'import existe
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// Courses jamais marquées terminées : alerte à l'administration (nom et
+// matricule du chauffeur), 30 minutes après la durée estimée du trajet.
+Schedule::command(AlerterCoursesNonTerminees::class)
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
 
 // Rafraîchissement du musée
 Schedule::command(RafraichirMusee::class)
