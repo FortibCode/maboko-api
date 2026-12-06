@@ -23,17 +23,24 @@ class StoryController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $suivis = $request->user()->abonnementsArtisans()->pluck('users.id');
-
         $moi = $request->user()->id;
+
+        // Comme sur Instagram : les stories des artisans suivis (et les
+        // miennes) d'abord, puis celles de tous les autres artisans, pour que
+        // la barre ne soit jamais vide dès qu'un artisan a publié.
+        $prioritaires = $request->user()->abonnementsArtisans()
+            ->pluck('users.id')
+            ->push($moi)
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        $marques = implode(',', array_fill(0, $prioritaires->count(), '?'));
 
         $stories = Story::visibles()
             ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id'])
             ->withExists(['vues as deja_vue' => fn ($q) => $q->where('user_id', $moi)])
-            ->when(
-                $suivis->isNotEmpty(),
-                fn ($r) => $r->whereIn('artisan_id', $suivis->push($request->user()->id)),
-            )
+            ->orderByRaw("CASE WHEN artisan_id IN ({$marques}) THEN 0 ELSE 1 END", $prioritaires->all())
             ->latest()
             ->limit(50)
             ->get();
