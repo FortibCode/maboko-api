@@ -234,6 +234,27 @@ class FilActualiteTest extends TestCase
         $this->assertSame(1, Story::count(), 'La story doit rester en base, seulement masquée.');
     }
 
+    public function test_les_stories_des_suivis_passent_avant_celles_des_autres_artisans(): void
+    {
+        $artisan = User::factory()->artisan()->create();
+        $suivi = User::factory()->artisan()->create();
+        $autre = User::factory()->artisan()->create();
+
+        Follow::create(['follower_id' => $artisan->id, 'artisan_id' => $suivi->id]);
+
+        Story::create(['artisan_id' => $suivi->id, 'media_url' => 'https://exemple.cg/a.jpg', 'expire_at' => now()->addDay()]);
+        $this->travel(1)->minutes();
+        Story::create(['artisan_id' => $autre->id, 'media_url' => 'https://exemple.cg/b.jpg', 'expire_at' => now()->addDay()]);
+
+        Sanctum::actingAs($artisan);
+
+        $this->getJson('/api/v1/stories')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.auteur.id', $suivi->id)
+            ->assertJsonPath('data.1.auteur.id', $autre->id);
+    }
+
     // ------------------------------------------------------------------
     // Abonnements
     // ------------------------------------------------------------------
