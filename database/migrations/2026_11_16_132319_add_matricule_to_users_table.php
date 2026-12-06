@@ -19,7 +19,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (!Schema::hasColumn('users', 'matricule')) {
+        if (! Schema::hasColumn('users', 'matricule')) {
             return;
         }
 
