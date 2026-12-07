@@ -27,6 +27,18 @@ class PostResource extends JsonResource
                 'nomComplet' => trim(($auteur->prenom ?? '').' '.$auteur->nom) ?: 'Utilisateur Maboko',
                 'avatarUrl' => $auteur->avatar_url,
                 'metier' => $this->resource->artisan_category,
+                // Boutique : de quoi afficher le badge et les boutons
+                // Appeler, WhatsApp et Itinéraire sous la publication.
+                'boutique' => $auteur->estBoutique() && $auteur->relationLoaded('boutique') && $auteur->boutique
+                    ? [
+                        'categorie' => $auteur->boutique->categorie,
+                        'telephone' => $auteur->boutique->telephone,
+                        'whatsapp' => $auteur->boutique->whatsapp,
+                        'quartier' => $auteur->boutique->quartier,
+                        'adresse' => $auteur->boutique->adresse,
+                        'ouverteMaintenant' => $auteur->boutique->estOuverte(),
+                    ]
+                    : null,
             ],
             'medias' => $this->resource->relationLoaded('medias') && $this->resource->medias->isNotEmpty()
                 ? $this->resource->medias->pluck('url')

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Resources\BoutiqueResource;
 use App\Models\Artisan;
 use App\Models\Follow;
 use App\Models\Post;
@@ -26,6 +27,12 @@ class ProfilPublicController extends Controller
             return response()->json(['message' => 'Profil introuvable.'], 404);
         }
 
+        // Une boutique non validée n'est visible que de son propriétaire.
+        $boutique = $utilisateur->estBoutique() ? $utilisateur->boutique : null;
+        if ($utilisateur->estBoutiqueEnAttente() && $moi->titulaire()->id !== $utilisateur->titulaire()->id) {
+            return response()->json(['message' => 'Profil introuvable.'], 404);
+        }
+
         $artisan = $utilisateur->estArtisan()
             ? Artisan::where('utilisateur_id', $utilisateur->id)->with('metiers:id,nom')->first()
             : null;
@@ -42,8 +49,10 @@ class ProfilPublicController extends Controller
                 'avatarUrl' => $utilisateur->avatar_url,
                 'metier' => $artisan
                     ? ($artisan->metiers->pluck('nom')->join(' · ') ?: $artisan->specialite)
-                    : null,
-                'bio' => $artisan?->bio,
+                    : $boutique?->categorie,
+                'bio' => $artisan !== null ? $artisan->bio : $boutique?->description,
+                // Fiche de la boutique : horaires, adresse, contact (null sinon).
+                'boutique' => $boutique ? new BoutiqueResource($boutique) : null,
                 'publications' => (clone $publications)->count(),
                 'videos' => (clone $publications)
                     ->whereHas('medias', fn ($q) => $q->where('type', PostMedia::TYPE_VIDEO))

@@ -15,6 +15,7 @@ use App\Http\Controllers\ArtisanController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AvisController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\BoutiqueController;
 use App\Http\Controllers\ChauffeurController;
 use App\Http\Controllers\CompteController;
 use App\Http\Controllers\ConversationController;
@@ -81,6 +82,10 @@ Route::prefix('v1')->group(function () {
         // Multi-comptes artisan (sur le modèle d'Instagram)
         Route::get('/comptes', [CompteController::class, 'index']);
         Route::post('/comptes', [CompteController::class, 'store'])->middleware('throttle:10,1');
+        // Compte Boutique : en plus des profils artisan, validé par l'admin.
+        Route::post('/comptes/boutique', [BoutiqueController::class, 'store'])->middleware('throttle:10,1');
+        Route::get('/boutique', [BoutiqueController::class, 'show']);
+        Route::patch('/boutique', [BoutiqueController::class, 'update']);
         Route::post('/comptes/associations', [CompteController::class, 'demanderAssociation'])
             ->middleware(['throttle:connexion', 'throttle:otp-envoi']);
         Route::post('/comptes/associations/confirmer', [CompteController::class, 'confirmerAssociation'])
@@ -175,7 +180,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/utilisateurs', [ComptesController::class, 'utilisateurs']);
             Route::get('/artisans', [ComptesController::class, 'artisans']);
             Route::get('/chauffeurs', [ComptesController::class, 'chauffeurs']);
-            Route::post('/{type}/{id}/validation', [ComptesController::class, 'valider'])->whereIn('type', ['artisans', 'chauffeurs']);
+            Route::get('/boutiques', [ComptesController::class, 'boutiques']);
+            Route::post('/{type}/{id}/validation', [ComptesController::class, 'valider'])->whereIn('type', ['artisans', 'chauffeurs', 'boutiques']);
             Route::post('/utilisateurs/{utilisateur}/suspension', [ComptesController::class, 'basculerSuspension']);
             Route::delete('/utilisateurs/{utilisateurId}', [ComptesController::class, 'supprimerUtilisateur']);
             Route::post('/artisans/{artisan}/badge', [ComptesController::class, 'attribuerBadge']);

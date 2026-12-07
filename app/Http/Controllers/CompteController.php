@@ -32,7 +32,7 @@ class CompteController extends Controller
         $utilisateur = $request->user();
 
         $tous = $utilisateur->famille()
-            ->with('artisan:id,utilisateur_id,specialite')
+            ->with(['artisan:id,utilisateur_id,specialite', 'boutique:id,utilisateur_id,categorie,statut_validation,motif_refus'])
             // Compte principal en tête, puis les autres par ordre de création.
             ->orderByRaw('compte_principal_id IS NOT NULL')
             ->orderBy('id')
@@ -51,8 +51,12 @@ class CompteController extends Controller
             'data' => $this->presenter($actifs, $utilisateur, $nonLues),
             'archives' => $this->presenter($archives, $utilisateur, $nonLues),
             'peutAjouter' => $utilisateur->titulaire()->estArtisan()
-                && $actifs->count() < User::maximumComptes(),
+                && $actifs->where('role', User::ROLE_ARTISAN)->count() < User::maximumComptes(),
             'maximum' => User::maximumComptes(),
+            // Une boutique en plus des profils artisan, jamais pour un client.
+            'peutAjouterBoutique' => $utilisateur->titulaire()->estArtisan()
+                && $actifs->where('role', User::ROLE_BOUTIQUE)->count() < User::maximumBoutiques(),
+            'maximumBoutiques' => User::maximumBoutiques(),
         ]);
     }
 
@@ -270,7 +274,10 @@ class CompteController extends Controller
             'prenom' => $compte->prenom,
             'avatarUrl' => $compte->avatar_url,
             'role' => $compte->role,
-            'specialite' => $fiche?->specialite,
+            'specialite' => $compte->estBoutique() ? $compte->boutique?->categorie : $fiche?->specialite,
+            // Boutique : en_attente, valide ou rejete (null pour un profil artisan).
+            'statutBoutique' => $compte->boutique?->statut_validation,
+            'motifRefusBoutique' => $compte->boutique?->motif_refus,
             'estPrincipal' => ! $compte->estProfilRattache(),
             'archive' => $compte->estArchive(),
             'suspendu' => $compte->statut === User::STATUT_SUSPENDU,

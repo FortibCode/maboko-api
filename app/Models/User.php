@@ -25,6 +25,8 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string $role
  * @property string $statut
  * @property Carbon|null $derniere_connexion_at
+ * @property-read Boutique|null $boutique Fiche d'un compte Boutique
+ * @property-read User|null $comptePrincipal
  */
 class User extends Authenticatable
 {
@@ -39,6 +41,12 @@ class User extends Authenticatable
     public const ROLE_ADMIN = 'admin';
 
     public const ROLE_SUPER_ADMIN = 'super_admin';
+
+    /**
+     * Compte Boutique rattaché à un artisan. Hors de ROLES : on ne s'inscrit
+     * jamais comme boutique, on en ajoute une depuis le sélecteur de comptes.
+     */
+    public const ROLE_BOUTIQUE = 'boutique';
 
     public const ROLES = [
         self::ROLE_CLIENT, self::ROLE_ARTISAN, self::ROLE_CHAUFFEUR,
@@ -55,6 +63,7 @@ class User extends Authenticatable
         self::ROLE_CHAUFFEUR => 'MBK-CHA',
         self::ROLE_ADMIN => 'MBK-ADM',
         self::ROLE_SUPER_ADMIN => 'MBK-ADM',
+        self::ROLE_BOUTIQUE => 'MBK-BOU',
     ];
 
     protected $table = 'users';
@@ -97,6 +106,11 @@ class User extends Authenticatable
         return $this->role === self::ROLE_ARTISAN;
     }
 
+    public function estBoutique(): bool
+    {
+        return $this->role === self::ROLE_BOUTIQUE;
+    }
+
     public function estChauffeur(): bool
     {
         return $this->role === self::ROLE_CHAUFFEUR;
@@ -135,10 +149,16 @@ class User extends Authenticatable
     // Multi-comptes
     // ------------------------------------------------------------------
 
-    /** Comptes actifs qu'une personne peut réunir (config/multi_comptes.php). */
+    /** Profils artisan actifs qu'une personne peut réunir (config/multi_comptes.php). */
     public static function maximumComptes(): int
     {
         return max(1, (int) config('multi_comptes.maximum', 3));
+    }
+
+    /** Boutiques qu'une personne peut ajouter, en plus de ses profils artisan. */
+    public static function maximumBoutiques(): int
+    {
+        return max(0, (int) config('multi_comptes.boutiques', 1));
     }
 
     public function estProfilRattache(): bool
@@ -151,6 +171,7 @@ class User extends Authenticatable
         return $this->archive_at !== null;
     }
 
+    /** @return BelongsTo<User, $this> */
     public function comptePrincipal(): BelongsTo
     {
         return $this->belongsTo(self::class, 'compte_principal_id');
@@ -182,6 +203,23 @@ class User extends Authenticatable
         return $this->famille()->whereNull('archive_at');
     }
 
+    /**
+     * Auteurs visibles dans le fil : tout le monde, sauf les boutiques que
+     * l'équipe Maboko n'a pas (encore) validées.
+     */
+    public function scopeVisiblesDansLeFil(Builder $requete): Builder
+    {
+        return $requete->where(fn (Builder $r) => $r
+            ->where('role', '!=', self::ROLE_BOUTIQUE)
+            ->orWhereHas('boutique', fn (Builder $b) => $b->where('statut_validation', Boutique::STATUT_VALIDE)));
+    }
+
+    /** Boutique pas encore validée : elle ne publie pas et n'apparaît nulle part. */
+    public function estBoutiqueEnAttente(): bool
+    {
+        return $this->estBoutique() && ! $this->boutique?->estValidee();
+    }
+
     public function scopePrincipaux(Builder $requete): Builder
     {
         return $requete->whereNull('compte_principal_id');
@@ -190,6 +228,12 @@ class User extends Authenticatable
     public function artisan(): HasOne
     {
         return $this->hasOne(Artisan::class, 'utilisateur_id');
+    }
+
+    /** @return HasOne<Boutique, $this> */
+    public function boutique(): HasOne
+    {
+        return $this->hasOne(Boutique::class, 'utilisateur_id');
     }
 
     public function chauffeur(): HasOne
