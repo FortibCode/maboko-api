@@ -11,9 +11,11 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // Courses jamais marquées terminées : alerte à l'administration (nom et
-// matricule du chauffeur), 30 minutes après la durée estimée du trajet.
+// matricule du chauffeur), 30 minutes après la durée estimée du trajet, ou
+// COURSES_ALERTE_TEST_MINUTES après l'acceptation en mode test. Vérifiée
+// chaque minute pour que l'alerte parte à l'heure.
 Schedule::command(AlerterCoursesNonTerminees::class)
-    ->everyFiveMinutes()
+    ->everyMinute()
     ->withoutOverlapping()
     ->onOneServer();
 

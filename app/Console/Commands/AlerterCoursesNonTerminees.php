@@ -6,6 +6,7 @@ use App\Models\Course;
 use App\Models\User;
 use App\Services\ServiceNotification;
 use Illuminate\Console\Command;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -16,6 +17,10 @@ use Illuminate\Support\Facades\Log;
  * compter de la prise en charge (ou de l'acceptation si le client n'a pas
  * encore été pris en charge). L'alerte donne le nom et le matricule MBK du
  * chauffeur, et ne part qu'une fois par course.
+ *
+ * Mode test (config courses.alerte_test_minutes, variable
+ * COURSES_ALERTE_TEST_MINUTES) : l'alerte part ce nombre de minutes après
+ * l'acceptation, sans tenir compte de la durée estimée.
  */
 class AlerterCoursesNonTerminees extends Command
 {
@@ -34,12 +39,7 @@ class AlerterCoursesNonTerminees extends Command
             ->whereNotNull('acceptee_at')
             ->with(['client:id,nom,prenom', 'chauffeur.utilisateur:id,nom,prenom,matricule,telephone'])
             ->get()
-            ->filter(function (Course $course) {
-                $debut = $course->prise_en_charge_at ?? $course->acceptee_at;
-                $limite = $debut->copy()->addMinutes((int) $course->duree_estimee_min + self::MARGE_MINUTES);
-
-                return $limite->isPast();
-            });
+            ->filter(fn (Course $course) => $this->limite($course)->isPast());
 
         if ($courses->isEmpty()) {
             $this->info('Aucune course en retard.');
@@ -79,5 +79,19 @@ class AlerterCoursesNonTerminees extends Command
         $this->info("✓ {$courses->count()} course(s) signalée(s) à l’administration.");
 
         return self::SUCCESS;
+    }
+
+    /** Moment à partir duquel la course est considérée en retard. */
+    private function limite(Course $course): Carbon
+    {
+        $minutesTest = (int) config('courses.alerte_test_minutes', 0);
+
+        if ($minutesTest > 0) {
+            return $course->acceptee_at->copy()->addMinutes($minutesTest);
+        }
+
+        $debut = $course->prise_en_charge_at ?? $course->acceptee_at;
+
+        return $debut->copy()->addMinutes((int) $course->duree_estimee_min + self::MARGE_MINUTES);
     }
 }
