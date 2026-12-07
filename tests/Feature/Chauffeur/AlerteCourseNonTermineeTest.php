@@ -6,6 +6,7 @@ use App\Models\Chauffeur;
 use App\Models\Course;
 use App\Models\Notification;
 use App\Models\User;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -56,5 +57,43 @@ class AlerteCourseNonTermineeTest extends TestCase
         $this->artisan('courses:alerter-non-terminees')->assertSuccessful();
 
         $this->assertNull($course->fresh()->alerte_fin_envoyee_at);
+    }
+
+    public function test_en_mode_test_l_alerte_part_cinq_minutes_apres_l_acceptation(): void
+    {
+        config(['courses.alerte_test_minutes' => 5]);
+        $admin = User::factory()->admin()->create();
+
+        // Trajet de 20 min : sans le mode test, rien ne partirait avant 50 min.
+        $recente = $this->course(['acceptee_at' => now()->subMinutes(4), 'prise_en_charge_at' => now()->subMinutes(3)]);
+        $enRetard = $this->course(['acceptee_at' => now()->subMinutes(6), 'prise_en_charge_at' => now()->subMinutes(5)]);
+
+        $this->artisan('courses:alerter-non-terminees')->assertSuccessful();
+
+        $this->assertNull($recente->fresh()->alerte_fin_envoyee_at);
+        $this->assertNotNull($enRetard->fresh()->alerte_fin_envoyee_at);
+        $this->assertDatabaseHas('notifications', ['artisan_id' => $admin->id, 'type' => 'course_non_terminee']);
+    }
+
+    public function test_une_course_terminee_ne_declenche_rien_meme_en_mode_test(): void
+    {
+        config(['courses.alerte_test_minutes' => 5]);
+        User::factory()->admin()->create();
+
+        $course = $this->course(['acceptee_at' => now()->subMinutes(30)]);
+        $course->forceFill(['statut' => Course::STATUT_TERMINEE])->save();
+
+        $this->artisan('courses:alerter-non-terminees')->assertSuccessful();
+
+        $this->assertNull($course->fresh()->alerte_fin_envoyee_at);
+    }
+
+    public function test_l_alerte_est_verifiee_chaque_minute(): void
+    {
+        $tache = collect(app(Schedule::class)->events())
+            ->first(fn ($e) => str_contains($e->command ?? '', 'courses:alerter-non-terminees'));
+
+        $this->assertNotNull($tache);
+        $this->assertSame('* * * * *', $tache->expression);
     }
 }
