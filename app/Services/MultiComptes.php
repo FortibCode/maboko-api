@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\OperationCompteRefusee;
 use App\Models\Artisan;
+use App\Models\Boutique;
 use App\Models\Metier;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -16,7 +17,8 @@ use Laravel\Sanctum\PersonalAccessToken;
  * Multi-comptes artisan, sur le modèle d'Instagram.
  *
  * Une personne se connecte avec son compte principal (téléphone, email, mot
- * de passe) et réunit jusqu'à User::maximumComptes() comptes actifs. Chaque
+ * de passe) et réunit jusqu'à User::maximumComptes() profils artisan actifs,
+ * plus User::maximumBoutiques() boutique. Chaque
  * compte rattaché est un compte complet — fiche, publications, commandes,
  * avis, messages, notifications — qui partage le téléphone et l'email du
  * compte principal. Les vérifications d'appartenance vivent dans
@@ -79,6 +81,58 @@ class MultiComptes
     }
 
     /**
+     * Crée le compte Boutique d'un artisan. Il reste invisible dans le fil
+     * tant que l'équipe Maboko n'a pas validé sa fiche.
+     *
+     * @param  array<string, mixed>  $donnees  Champs validés par BoutiqueController.
+     */
+    public function creerBoutique(User $acteur, array $donnees): User
+    {
+        $principal = $this->principalArtisan($acteur);
+        $this->exigerUnePlaceBoutique($principal);
+
+        $logo = empty($donnees['logo'])
+            ? null
+            : $this->media->enregistrerImage($donnees['logo'], 'avatars');
+
+        return DB::transaction(function () use ($principal, $donnees, $logo) {
+            $this->verrouiller($principal);
+            $this->exigerUnePlaceBoutique($principal);
+
+            $compte = User::create([
+                'compte_principal_id' => $principal->id,
+                'nom' => $donnees['nom'],
+                'telephone' => $principal->telephone,
+                'email' => $principal->email,
+                'ville' => $donnees['ville'] ?? $principal->ville,
+                'quartier' => $donnees['quartier'] ?? $principal->quartier,
+                'avatar_url' => $logo,
+                'password' => Hash::make(Str::random(64)),
+                'role' => User::ROLE_BOUTIQUE,
+                'statut' => User::STATUT_ACTIF,
+                'is_verified' => true,
+            ]);
+
+            Boutique::create([
+                'utilisateur_id' => $compte->id,
+                'nom' => $donnees['nom'],
+                'categorie' => $donnees['categorie'] ?? null,
+                'description' => $donnees['description'] ?? null,
+                'ville' => $donnees['ville'] ?? $principal->ville,
+                'quartier' => $donnees['quartier'] ?? $principal->quartier,
+                'adresse' => $donnees['adresse'] ?? null,
+                'telephone' => $donnees['telephone'] ?? $principal->telephone,
+                'whatsapp' => $donnees['whatsapp'] ?? null,
+                'horaires' => $donnees['horaires'] ?? null,
+                'livraison' => (bool) ($donnees['livraison'] ?? false),
+                'statut_validation' => Boutique::STATUT_EN_ATTENTE,
+            ]);
+
+            return $compte;
+        });
+    }
+
+    /**
      * Ouvre une session sur un compte de la famille. Le jeton de la session
      * quittée est révoqué : le téléphone n'en garde qu'une à la fois.
      *
@@ -112,6 +166,10 @@ class MultiComptes
     {
         if (! $nouveau->estProfilRattache()) {
             throw new OperationCompteRefusee('Ce compte est déjà le compte principal.');
+        }
+
+        if ($nouveau->estBoutique()) {
+            throw new OperationCompteRefusee('Une boutique ne peut pas devenir le compte principal.');
         }
 
         if ($nouveau->estArchive()) {
@@ -171,7 +229,9 @@ class MultiComptes
 
         DB::transaction(function () use ($principal, $profil) {
             $this->verrouiller($principal);
-            $this->exigerUnePlaceLibre($principal);
+            $profil->estBoutique()
+                ? $this->exigerUnePlaceBoutique($principal)
+                : $this->exigerUnePlaceLibre($principal);
 
             $profil->update(['archive_at' => null]);
         });
@@ -263,10 +323,17 @@ class MultiComptes
 
     private function exigerUnePlaceLibre(User $principal): void
     {
-        if ($principal->familleActive()->count() >= User::maximumComptes()) {
+        if ($principal->familleActive()->where('role', User::ROLE_ARTISAN)->count() >= User::maximumComptes()) {
             throw new OperationCompteRefusee(
-                'Vous avez atteint le maximum de '.User::maximumComptes().' comptes actifs.',
+                'Vous avez atteint le maximum de '.User::maximumComptes().' profils artisan actifs.',
             );
+        }
+    }
+
+    private function exigerUnePlaceBoutique(User $principal): void
+    {
+        if ($principal->familleActive()->where('role', User::ROLE_BOUTIQUE)->count() >= User::maximumBoutiques()) {
+            throw new OperationCompteRefusee('Vous avez déjà une boutique.');
         }
     }
 

@@ -6,6 +6,7 @@ use App\Http\Resources\PostResource;
 use App\Models\Favori;
 use App\Models\Post;
 use App\Models\PostMedia;
+use App\Models\User;
 use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,7 +36,8 @@ class PostController extends Controller
         $suivis = $utilisateur->abonnementsArtisans()->pluck('users.id');
 
         $requete = Post::query()
-            ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'medias'])
+            ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'artisan.boutique', 'medias'])
+            ->whereIn('artisan_id', User::visiblesDansLeFil()->select('id'))
             ->withLikeDe($utilisateur->id)
             ->withEnregistrementDe($utilisateur->id)
             ->latest();
@@ -81,6 +83,12 @@ class PostController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->user()->estBoutiqueEnAttente()) {
+            return response()->json([
+                'message' => 'Votre boutique pourra publier dès que l’équipe Maboko l’aura validée.',
+            ], 403);
+        }
+
         $donnees = $request->validate([
             'artisan_category' => 'sometimes|nullable|string|max:255',
             'description' => 'required|string|max:2000',
@@ -117,7 +125,11 @@ class PostController extends Controller
 
         $categorie = trim((string) ($donnees['artisan_category'] ?? ''));
         if ($categorie === '') {
-            $categorie = $request->user()->estArtisan() ? 'Réalisation' : 'Publication client';
+            $categorie = match (true) {
+                $request->user()->estArtisan() => 'Réalisation',
+                $request->user()->estBoutique() => $request->user()->boutique->categorie ?? 'Boutique',
+                default => 'Publication client',
+            };
         }
 
         $post = DB::transaction(function () use ($donnees, $request, $medias, $categorie) {

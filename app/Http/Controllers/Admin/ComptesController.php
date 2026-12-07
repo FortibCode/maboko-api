@@ -7,6 +7,7 @@ use App\Http\Resources\Admin\ChauffeurAdminResource;
 use App\Http\Resources\Admin\UserAdminResource;
 use App\Models\Artisan;
 use App\Models\Badge;
+use App\Models\Boutique;
 use App\Models\Chauffeur;
 use App\Models\User;
 use App\Services\JournalAdministration;
@@ -109,6 +110,66 @@ class ComptesController extends Controller
         return ChauffeurAdminResource::collection($chauffeurs);
     }
 
+    /** Boutiques des artisans, à valider avant qu'elles n'apparaissent dans le fil. */
+    public function boutiques(Request $request): JsonResponse
+    {
+        $requete = Boutique::query()
+            ->with(['utilisateur:id,nom,avatar_url,telephone,email,statut,archive_at,compte_principal_id,matricule',
+                'utilisateur.comptePrincipal:id,nom,prenom,matricule'])
+            ->when($request->filled('statut'), fn ($r) => $r->where('statut_validation', (string) $request->string('statut')))
+            ->when($request->filled('q'), function ($r) use ($request) {
+                $terme = '%'.$request->string('q').'%';
+                $r->where(fn ($q) => $q->where('nom', 'like', $terme)
+                    ->orWhere('categorie', 'like', $terme)
+                    ->orWhere('quartier', 'like', $terme)
+                    ->orWhere('telephone', 'like', $terme));
+            })
+            ->latest();
+
+        $page = $requete->paginate(25);
+
+        return response()->json([
+            'data' => $page->getCollection()->map(fn (Boutique $b) => $this->presenterBoutique($b))->values(),
+            'current_page' => $page->currentPage(),
+            'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(),
+            'total' => $page->total(),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function presenterBoutique(Boutique $b): array
+    {
+        $compte = $b->utilisateur;
+        $proprietaire = $compte->comptePrincipal;
+
+        return [
+            'id' => $b->id,
+            'utilisateurId' => $b->utilisateur_id,
+            'matricule' => $compte->matricule,
+            'nom' => $b->nom,
+            'logoUrl' => $compte->avatar_url,
+            'categorie' => $b->categorie,
+            'description' => $b->description,
+            'ville' => $b->ville,
+            'quartier' => $b->quartier,
+            'adresse' => $b->adresse,
+            'telephone' => $b->telephone,
+            'whatsapp' => $b->whatsapp,
+            'horaires' => $b->horaires,
+            'livraison' => $b->livraison,
+            'statutValidation' => $b->statut_validation,
+            'motifRefus' => $b->motif_refus,
+            'archive' => $compte->archive_at !== null,
+            'proprietaire' => $proprietaire ? [
+                'id' => $proprietaire->id,
+                'nomComplet' => trim(($proprietaire->prenom ?? '').' '.$proprietaire->nom),
+                'matricule' => $proprietaire->matricule,
+            ] : null,
+            'creeLe' => $b->created_at?->toIso8601String(),
+        ];
+    }
+
     public function valider(Request $request, string $type, int $id): JsonResponse
     {
         $donnees = $request->validate([
@@ -119,7 +180,11 @@ class ComptesController extends Controller
             'motif.required_if' => "Indiquez le motif du refus : il sera transmis à l'utilisateur.",
         ]);
 
-        $fiche = $type === 'artisans' ? Artisan::find($id) : Chauffeur::find($id);
+        $fiche = match ($type) {
+            'artisans' => Artisan::find($id),
+            'boutiques' => Boutique::find($id),
+            default => Chauffeur::find($id),
+        };
 
         if (! $fiche) {
             return response()->json([
@@ -149,7 +214,9 @@ class ComptesController extends Controller
                     $fiche->utilisateur,
                     $donnees['decision'] === 'valide' ? 'Votre profil est validé' : 'Votre profil a été refusé',
                     $donnees['decision'] === 'valide'
-                        ? 'Vous apparaissez désormais dans les recherches Maboko.'
+                        ? ($type === 'boutiques'
+                            ? 'Votre boutique est visible dans le fil Maboko : vous pouvez publier.'
+                            : 'Vous apparaissez désormais dans les recherches Maboko.')
                         : ($donnees['motif'] ?? 'Contactez le support pour en savoir plus.'),
                     type: 'validation_profil',
                     important: true,

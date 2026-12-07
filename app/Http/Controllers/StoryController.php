@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Resources\StoryResource;
 use App\Models\Story;
 use App\Models\StoryVue;
+use App\Models\User;
 use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,6 +40,7 @@ class StoryController extends Controller
 
         $stories = Story::visibles()
             ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id'])
+            ->whereIn('artisan_id', User::visiblesDansLeFil()->select('id'))
             ->withExists(['vues as deja_vue' => fn ($q) => $q->where('user_id', $moi)])
             ->orderByRaw("CASE WHEN artisan_id IN ({$marques}) THEN 0 ELSE 1 END", $prioritaires->all())
             ->latest()
@@ -50,6 +52,12 @@ class StoryController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->user()->estBoutiqueEnAttente()) {
+            return response()->json([
+                'message' => 'Votre boutique pourra publier des stories dès que l’équipe Maboko l’aura validée.',
+            ], 403);
+        }
+
         // Sans « type », l'ancienne application envoie une photo : on garde
         // ce comportement par défaut.
         $donnees = $request->validate([
