@@ -285,6 +285,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/suivre/{artisan}', [InteractionController::class, 'basculerAbonnement']);
         // Profil public façon Instagram (photo, bio, compteurs, publications).
         Route::get('/profils/{utilisateur}', [ProfilPublicController::class, 'show'])->whereNumber('utilisateur');
+        Route::get('/profils/{utilisateur}/abonnes', [ProfilPublicController::class, 'abonnes'])->whereNumber('utilisateur');
+        Route::get('/profils/{utilisateur}/abonnements', [ProfilPublicController::class, 'abonnements'])->whereNumber('utilisateur');
         Route::apiResource('reports', ReportController::class)->only(['index', 'store']);
 
         Route::get('/bookings', [BookingController::class, 'index']);
