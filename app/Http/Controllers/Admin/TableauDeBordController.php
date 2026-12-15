@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Abonnement;
 use App\Models\Artisan;
+use App\Models\Boutique;
 use App\Models\Chauffeur;
 use App\Models\Commission;
 use App\Models\Course;
@@ -121,6 +122,7 @@ class TableauDeBordController extends Controller
             'signalements' => Report::where('statut', 'en_attente')->count(),
             'artisansAValider' => Artisan::where('statut_validation', Artisan::VALIDATION_EN_ATTENTE)->count(),
             'chauffeursAValider' => Chauffeur::where('statut_validation', Artisan::VALIDATION_EN_ATTENTE)->count(),
+            'boutiquesAValider' => Boutique::where('statut_validation', Boutique::STATUT_EN_ATTENTE)->count(),
             'identitesAVerifier' => VerificationIdentite::where('statut', 'en_attente')->count(),
             'litigesOuverts' => Litige::whereIn('statut', ['ouvert', 'en_cours'])->count(),
             // Profils chauffeur modifiés, pas encore clos par l'administration.
