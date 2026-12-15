@@ -86,6 +86,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/comptes/boutique', [BoutiqueController::class, 'store'])->middleware('throttle:10,1');
         Route::get('/boutique', [BoutiqueController::class, 'show']);
         Route::patch('/boutique', [BoutiqueController::class, 'update']);
+        // Annuaire des boutiques validées : l'espace « Boutiques » de l'accueil.
+        Route::get('/boutiques', [BoutiqueController::class, 'index']);
         Route::post('/comptes/associations', [CompteController::class, 'demanderAssociation'])
             ->middleware(['throttle:connexion', 'throttle:otp-envoi']);
         Route::post('/comptes/associations/confirmer', [CompteController::class, 'confirmerAssociation'])
