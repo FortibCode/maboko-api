@@ -266,6 +266,9 @@ Route::prefix('v1')->group(function () {
 
         // Fil d'actualité
         Route::get('/posts', [PostController::class, 'index']);
+        // Fil « Pour toi » : publications vues et bulle « Nouvelles publications ».
+        Route::post('/posts/vues', [PostController::class, 'marquerVues']);
+        Route::get('/posts/nouveautes', [PostController::class, 'nouveautes']);
         Route::post('/posts', [PostController::class, 'store']);
         Route::delete('/posts/{post}', [PostController::class, 'destroy']);
         Route::post('/posts/{post}/like', [InteractionController::class, 'basculerLike']);

@@ -6,11 +6,15 @@ use App\Http\Resources\PostResource;
 use App\Models\Favori;
 use App\Models\Post;
 use App\Models\PostMedia;
+use App\Models\PostVue;
 use App\Models\User;
+use App\Services\FilPourToi;
 use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -20,7 +24,10 @@ use RuntimeException;
  */
 class PostController extends Controller
 {
-    public function __construct(private MediaService $media) {}
+    public function __construct(private MediaService $media, private FilPourToi $pourToi) {}
+
+    /** Relations nécessaires à l'affichage d'une publication dans le fil. */
+    private const RELATIONS_FIL = ['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'artisan.boutique', 'medias'];
 
     /**
      * Fil personnalisé : les publications des artisans suivis et les siennes.
@@ -33,10 +40,15 @@ class PostController extends Controller
     {
         $utilisateur = $request->user();
 
+        // Fil principal « Pour toi » : classé selon les goûts du membre.
+        if ($request->input('mode') === 'pour_toi') {
+            return $this->pourToi($request);
+        }
+
         $suivis = $utilisateur->abonnementsArtisans()->pluck('users.id');
 
         $requete = Post::query()
-            ->with(['artisan:id,nom,prenom,avatar_url,role', 'artisan.artisan:id,utilisateur_id', 'artisan.boutique', 'medias'])
+            ->with(self::RELATIONS_FIL)
             ->whereIn('artisan_id', User::visiblesDansLeFil()->select('id'))
             ->withLikeDe($utilisateur->id)
             ->withEnregistrementDe($utilisateur->id)
@@ -65,20 +77,109 @@ class PostController extends Controller
         }
 
         $page = $requete->cursorPaginate(15);
+        $this->marquerConfiance($page->getCollection(), $utilisateur);
 
-        // L'auteur est-il déjà dans « Mes artisans de confiance » ? Une seule
-        // requête pour toute la page.
-        $fiches = $page->getCollection()->map(fn (Post $post) => $post->artisan?->artisan?->id)->filter();
+        return PostResource::collection($page);
+    }
+
+    /**
+     * Une page du fil « Pour toi ». La graine identifie une ouverture ou un
+     * rafraîchissement du fil : les pages d'une même graine se suivent sans
+     * doublon, une nouvelle graine recalcule le classement.
+     */
+    private function pourToi(Request $request): AnonymousResourceCollection
+    {
+        $donnees = $request->validate([
+            'page' => 'sometimes|integer|min:1|max:1000',
+            'graine' => 'sometimes|integer|min:0|max:2147483647',
+        ]);
+        $utilisateur = $request->user();
+        $page = (int) ($donnees['page'] ?? 1);
+        $graine = (int) ($donnees['graine'] ?? now()->format('YmdH'));
+
+        $classement = $this->pourToi->classement($utilisateur, $graine);
+        $ids = array_slice($classement, ($page - 1) * FilPourToi::PAR_PAGE, FilPourToi::PAR_PAGE);
+        $rang = array_flip($ids);
+
+        $publications = Post::query()
+            ->with(self::RELATIONS_FIL)
+            ->withLikeDe($utilisateur->id)
+            ->withEnregistrementDe($utilisateur->id)
+            ->whereIn('id', $ids)
+            // Une publication supprimée ou un auteur masqué depuis le calcul disparaît.
+            ->whereIn('artisan_id', User::visiblesDansLeFil()->select('id'))
+            ->get()
+            ->sortBy(fn (Post $post) => $rang[$post->id])
+            ->values();
+
+        $this->marquerConfiance($publications, $utilisateur);
+
+        return PostResource::collection($publications)->additional([
+            'meta' => [
+                'page' => $page,
+                'derniere' => $page * FilPourToi::PAR_PAGE >= count($classement),
+                'graine' => $graine,
+            ],
+        ]);
+    }
+
+    /**
+     * Publications vues dans le fil : elles descendront au prochain
+     * rafraîchissement. Envoyées par lots par l'application.
+     */
+    public function marquerVues(Request $request): JsonResponse
+    {
+        $donnees = $request->validate([
+            'ids' => 'required|array|max:100',
+            'ids.*' => 'integer',
+        ]);
+
+        $existants = Post::whereIn('id', $donnees['ids'])->pluck('id');
+        $maintenant = now();
+
+        PostVue::insertOrIgnore($existants->map(fn (int $id) => [
+            'user_id' => $request->user()->id,
+            'post_id' => $id,
+            'vu_at' => $maintenant,
+        ])->all());
+
+        return response()->json(['message' => 'Vues enregistrées.', 'enregistrees' => $existants->count()]);
+    }
+
+    /**
+     * Nombre de publications parues depuis l'ouverture du fil, pour la bulle
+     * « Nouvelles publications ». Les siennes ne comptent pas.
+     */
+    public function nouveautes(Request $request): JsonResponse
+    {
+        $donnees = $request->validate(['depuis' => 'required|date']);
+
+        $nombre = Post::query()
+            ->whereIn('artisan_id', User::visiblesDansLeFil()->select('id'))
+            ->where('artisan_id', '!=', $request->user()->id)
+            ->where('created_at', '>', Carbon::parse($donnees['depuis']))
+            ->count();
+
+        return response()->json(['nouvelles' => $nombre]);
+    }
+
+    /**
+     * L'auteur est-il déjà dans « Mes artisans de confiance » ? Une seule
+     * requête pour toute la page.
+     *
+     * @param  Collection<int, Post>  $publications
+     */
+    private function marquerConfiance(Collection $publications, User $utilisateur): void
+    {
+        $fiches = $publications->map(fn (Post $post) => $post->artisan?->artisan?->id)->filter();
         $deConfiance = Favori::where('user_id', $utilisateur->id)
             ->whereIn('artisan_id', $fiches)
             ->pluck('artisan_id')
             ->flip();
-        $page->getCollection()->each(fn (Post $post) => $post->setAttribute(
+        $publications->each(fn (Post $post) => $post->setAttribute(
             'auteur_en_confiance',
             $post->artisan?->artisan !== null && $deConfiance->has($post->artisan->artisan->id),
         ));
-
-        return PostResource::collection($page);
     }
 
     public function store(Request $request): JsonResponse
