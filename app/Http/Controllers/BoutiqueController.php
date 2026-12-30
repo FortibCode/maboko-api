@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Exceptions\OperationCompteRefusee;
 use App\Http\Resources\BoutiqueResource;
 use App\Models\Boutique;
+use App\Models\Follow;
+use App\Models\User;
 use App\Services\MediaService;
 use App\Services\MultiComptes;
 use Illuminate\Http\JsonResponse;
@@ -45,6 +47,51 @@ class BoutiqueController extends Controller
             'user' => $session['user'],
             'boutique' => new BoutiqueResource($compte->boutique),
         ], 201);
+    }
+
+    /**
+     * Annuaire des boutiques validées, visible de tous : recherche par nom,
+     * quartier ou description, filtre par catégorie. Les boutiques ouvertes
+     * en ce moment ne sont pas triées à part : le badge suffit.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $request->validate([
+            'q' => 'sometimes|nullable|string|max:100',
+            'categorie' => ['sometimes', 'nullable', Rule::in(Boutique::CATEGORIES)],
+        ]);
+
+        $terme = mb_strtolower(trim((string) $request->query('q', '')));
+
+        $page = Boutique::query()
+            ->where('statut_validation', Boutique::STATUT_VALIDE)
+            ->whereHas('utilisateur', fn ($u) => $u->where('statut', User::STATUT_ACTIF)->whereNull('archive_at'))
+            ->with('utilisateur:id,nom,avatar_url')
+            ->when($request->filled('categorie'), fn ($r) => $r->where('categorie', $request->string('categorie')))
+            ->when($terme !== '', fn ($r) => $r->where(fn ($q) => $q
+                ->whereRaw('LOWER(nom) LIKE ?', ["%{$terme}%"])
+                ->orWhereRaw('LOWER(quartier) LIKE ?', ["%{$terme}%"])
+                ->orWhereRaw('LOWER(description) LIKE ?', ["%{$terme}%"])))
+            ->orderByDesc('valide_at')
+            ->paginate(20);
+
+        $abonnes = Follow::whereIn('artisan_id', $page->getCollection()->pluck('utilisateur_id'))
+            ->selectRaw('artisan_id, count(*) as n')
+            ->groupBy('artisan_id')
+            ->pluck('n', 'artisan_id');
+
+        return response()->json([
+            'data' => $page->getCollection()->map(fn (Boutique $b) => (new BoutiqueResource($b))->toArray($request) + [
+                'logoUrl' => $b->utilisateur?->avatar_url,
+                'abonnes' => (int) ($abonnes[$b->utilisateur_id] ?? 0),
+            ])->values(),
+            'categories' => Boutique::CATEGORIES,
+            'meta' => [
+                'page' => $page->currentPage(),
+                'derniere' => $page->lastPage(),
+                'total' => $page->total(),
+            ],
+        ]);
     }
 
     /** Fiche de la boutique connectée. */
