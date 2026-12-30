@@ -9,6 +9,7 @@ use App\Models\Like;
 use App\Models\Post;
 use App\Models\PostEnregistrement;
 use App\Models\User;
+use App\Services\ServiceNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -121,8 +122,12 @@ class InteractionController extends Controller
         return response()->json(['message' => 'Commentaire supprimé.']);
     }
 
-    /** Suit ou cesse de suivre un artisan : alimente le fil personnalisé. */
-    public function basculerAbonnement(Request $request, User $artisan): JsonResponse
+    /**
+     * Suit ou cesse de suivre un artisan ou une boutique validée : alimente le
+     * fil personnalisé. Clients et chauffeurs peuvent suivre, mais ne peuvent
+     * pas être suivis.
+     */
+    public function basculerAbonnement(Request $request, User $artisan, ServiceNotification $notifications): JsonResponse
     {
         $utilisateur = $request->user();
 
@@ -134,15 +139,29 @@ class InteractionController extends Controller
             ->where('artisan_id', $artisan->id)
             ->first();
 
+        // Se désabonner reste toujours possible, même si le compte a changé de statut.
         if ($follow) {
             $follow->delete();
 
             return response()->json(['message' => 'Abonnement retiré.', 'abonne' => false]);
         }
 
+        if (! $artisan->peutEtreSuivi() || $utilisateur->estAdmin()) {
+            return response()->json(['message' => 'Seuls les artisans et les boutiques peuvent être suivis.'], 422);
+        }
+
         Follow::create(['follower_id' => $utilisateur->id, 'artisan_id' => $artisan->id]);
 
-        return response()->json(['message' => 'Vous suivez cet artisan.', 'abonne' => true], 201);
+        $nom = trim(($utilisateur->prenom ?? '').' '.$utilisateur->nom) ?: 'Un membre Maboko';
+        $notifications->notifier(
+            $artisan,
+            'Nouvel abonné',
+            "{$nom} s'est abonné(e) à vous.",
+            type: 'nouvel_abonne',
+            donnees: ['utilisateur_id' => $utilisateur->id],
+        );
+
+        return response()->json(['message' => 'Vous suivez ce compte.', 'abonne' => true], 201);
     }
 
     /** Enregistre ou retire une publication des enregistrements personnels (distinct des favoris). */

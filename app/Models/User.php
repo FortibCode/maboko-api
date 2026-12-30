@@ -214,6 +214,15 @@ class User extends Authenticatable
             ->orWhereHas('boutique', fn (Builder $b) => $b->where('statut_validation', Boutique::STATUT_VALIDE)));
     }
 
+    /**
+     * Seuls les artisans et les boutiques validées peuvent être suivis :
+     * clients et chauffeurs ne publient pas, les suivre n'aurait aucun sens.
+     */
+    public function peutEtreSuivi(): bool
+    {
+        return $this->estArtisan() || ($this->estBoutique() && ! $this->estBoutiqueEnAttente());
+    }
+
     /** Boutique pas encore validée : elle ne publie pas et n'apparaît nulle part. */
     public function estBoutiqueEnAttente(): bool
     {
@@ -279,6 +288,13 @@ class User extends Authenticatable
     public function abonnementsArtisans(): BelongsToMany
     {
         return $this->belongsToMany(self::class, 'follows', 'follower_id', 'artisan_id')
+            ->withTimestamps();
+    }
+
+    /** Membres abonnés à ce compte (artisan ou boutique). */
+    public function abonnes(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'follows', 'artisan_id', 'follower_id')
             ->withTimestamps();
     }
 
